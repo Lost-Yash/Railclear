@@ -181,6 +181,7 @@ export function RoutePlannerPanel({
   const [destQuery, setDestQuery] = useState<string>(destName);
   const [suggestions, setSuggestions] = useState<RoutePlace[]>([]);
   const [searching, setSearching] = useState<boolean>(false);
+  const [showRecentMobile, setShowRecentMobile] = useState<boolean>(false);
   const [recentLocations, setRecentLocations] = useState<RoutePlace[]>(loadRecentLocations);
   const debounceRef = useRef<number | null>(null);
 
@@ -508,24 +509,38 @@ export function RoutePlannerPanel({
           </div>
         )}
 
-        {/* 4. Recent / Quick Locations List */}
-        <div className="py-1.5">
-          <div className={`px-4 py-1 text-[10px] font-semibold uppercase tracking-wider ${subtleText}`}>
-            Recent &amp; Quick Locations
-          </div>
-          {recentLocations.map((loc, idx) => (
+        {/* 4. Recent / Quick Locations List (collapsible on mobile so map stays visible above fold) */}
+        <div className="py-1">
+          <div className="px-4 py-1 flex items-center justify-between">
+            <span className={`text-[10px] font-semibold uppercase tracking-wider ${subtleText}`}>
+              Recent &amp; Quick Locations
+            </span>
             <button
-              key={`${loc.name}-${idx}`}
-              onClick={() => choosePlace(loc, activeField)}
-              className={`w-full px-4 py-2 text-left flex items-start gap-3 transition cursor-pointer ${hoverRowCls}`}
+              type="button"
+              onClick={() => setShowRecentMobile((v) => !v)}
+              className={`lg:hidden text-[11px] font-medium cursor-pointer ${darkMode ? 'text-blue-400' : 'text-blue-600'}`}
             >
-              <Clock className={`w-4 h-4 mt-0.5 shrink-0 ${subtleText}`} />
-              <div className="min-w-0">
-                <div className="text-xs font-medium truncate">{loc.name}</div>
-                <div className={`text-[11px] truncate ${subtleText}`}>{loc.address}</div>
-              </div>
+              {showRecentMobile ? 'Hide' : 'Show'}
             </button>
-          ))}
+          </div>
+          <div className={`${showRecentMobile ? 'block max-h-44 overflow-y-auto' : 'hidden'} lg:block`}>
+            {recentLocations.map((loc, idx) => (
+              <button
+                key={`${loc.name}-${idx}`}
+                onClick={() => {
+                  setShowRecentMobile(false);
+                  choosePlace(loc, activeField);
+                }}
+                className={`w-full px-4 py-2 text-left flex items-start gap-3 transition cursor-pointer ${hoverRowCls}`}
+              >
+                <Clock className={`w-4 h-4 mt-0.5 shrink-0 ${subtleText}`} />
+                <div className="min-w-0">
+                  <div className="text-xs font-medium truncate">{loc.name}</div>
+                  <div className={`text-[11px] truncate ${subtleText}`}>{loc.address}</div>
+                </div>
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Footer coords info (desktop only to keep mobile clean) */}

@@ -2157,8 +2157,8 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex flex-col-reverse lg:block lg:relative flex-1 gap-3 lg:gap-0">
-            {/* Route Planner Panel: cleanly stacked BELOW map on mobile, floating OVER top-left on laptops */}
+          <div className="flex flex-col lg:block lg:relative flex-1 gap-2.5 lg:gap-0">
+            {/* Route Planner Panel: Google Maps-style pinned AT TOP on mobile (no scrolling!), floating OVER top-left on laptops */}
             {plannerOpen ? (
               <div className="w-full lg:w-auto lg:absolute lg:top-3 lg:left-3 lg:z-[500]">
                 <RoutePlannerPanel
@@ -2188,12 +2188,12 @@ export default function App() {
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white text-zinc-900 hover:bg-zinc-100 border border-zinc-300 shadow-md text-xs font-semibold cursor-pointer"
                 >
                   <Navigation className="w-3.5 h-3.5 text-blue-600" />
-                  Directions
+                  Choose Location / Directions
                 </button>
               </div>
             )}
 
-            <div className="w-full h-[52vh] min-h-[320px] lg:h-[calc(100vh-190px)] lg:min-h-[500px]">
+            <div className="w-full h-[55vh] min-h-[340px] lg:h-[calc(100vh-190px)] lg:min-h-[500px]">
               <MeerutMap
                 crossings={crossings}
                 sections={sections}
