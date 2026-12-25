@@ -66,7 +66,21 @@ const MEERUT_HOSPITALS = [
   { name: 'Subharti Hospital, NH-58 Bypass', lat: 28.9612, lng: 77.6378 },
   { name: 'Anand Hospital, Garh Road', lat: 28.9672, lng: 77.7346 },
   { name: 'PL Sharma District Hospital', lat: 28.9835, lng: 77.7061 },
+  { name: 'Nutema Hospital, Garh Road', lat: 28.9651, lng: 77.7385 },
+  { name: 'Lokpriya Hospital, Samrat Palace', lat: 28.9628, lng: 77.7215 },
+  { name: 'KMC Hospital, Baghpat Road', lat: 28.9675, lng: 77.6592 },
+  { name: 'Santosh Hospital, Modipuram', lat: 29.0642, lng: 77.7018 },
 ];
+
+function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const r = 6371;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLng = ((lng2 - lng1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
+  return 2 * r * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
 
 function statusBadgeClass(status: string): string {
   if (status.includes('Closed') || status.includes('Expected Closure')) {
@@ -131,6 +145,10 @@ export default function App() {
   const [gpsTick, setGpsTick] = useState<number>(0);
   const lastRoutedPosRef = useRef<[number, number] | null>(null);
   const lastGpsPushAtRef = useRef<number>(0);
+  const lastRoutedAtRef = useRef<number>(0);
+  const handleCalculateRouteRef = useRef<
+    (startLat?: number, startLng?: number, ambId?: string, destOverride?: { name: string; lat: number; lng: number }) => Promise<void>
+  >(async () => {});
   const [selectedHospitalIdx, setSelectedHospitalIdx] = useState<number>(0);
   const [customDest, setCustomDest] = useState<{ name: string; lat: number; lng: number } | null>(null);
   const [plannerOpen, setPlannerOpen] = useState<boolean>(true);
@@ -226,6 +244,11 @@ export default function App() {
     },
     [ambPos, activeAmbulanceId, destination]
   );
+
+  // Keep ref in sync so watchPosition never restarts on every GPS update (fixes live GPS glitch)
+  useEffect(() => {
+    handleCalculateRouteRef.current = handleCalculateRoute;
+  }, [handleCalculateRoute]);
 
   useEffect(() => {
     loadAll();
@@ -333,15 +356,16 @@ export default function App() {
           });
         }
 
-        // Auto-recalculate best crossing-aware route if moved > ~40m (0.00036 deg)
+        // Auto-recalculate best crossing-aware route if moved > ~60m (0.00055 deg) and at least 6s elapsed
         const prev = lastRoutedPosRef.current;
         const movedEnough =
           !prev ||
-          Math.abs(lat - prev[0]) > 0.00036 ||
-          Math.abs(lng - prev[1]) > 0.00036;
-        if (movedEnough) {
+          Math.abs(lat - prev[0]) > 0.00055 ||
+          Math.abs(lng - prev[1]) > 0.00055;
+        if (movedEnough && nowMs - lastRoutedAtRef.current >= 6000) {
           lastRoutedPosRef.current = [lat, lng];
-          handleCalculateRoute(lat, lng, activeAmbulanceId);
+          lastRoutedAtRef.current = nowMs;
+          handleCalculateRouteRef.current(lat, lng, activeAmbulanceId);
         }
       },
       (err) => {
@@ -358,15 +382,15 @@ export default function App() {
       },
       {
         enableHighAccuracy: true,
-        maximumAge: 3000,
-        timeout: 10000,
+        maximumAge: 4000,
+        timeout: 15000,
       }
     );
 
     return () => {
       navigator.geolocation.clearWatch(watchId);
     };
-  }, [isLiveGpsTracking, activeAmbulanceId, handleCalculateRoute]);
+  }, [isLiveGpsTracking, activeAmbulanceId]);
 
   const gpsAgeSec = useMemo(
     () => Math.max(0, Math.round((Date.now() - gpsUpdatedAt.getTime()) / 1000)),
@@ -577,6 +601,32 @@ export default function App() {
         setToast('Safe Route complete — Bypassed closed LC-30 and saved 9 mins.');
       }, 15000)
     );
+  };
+
+  const handleSelectNearestHospital = async () => {
+    let nearestIdx = 0;
+    let bestKm = Infinity;
+    MEERUT_HOSPITALS.forEach((h, idx) => {
+      const km = haversineKm(ambPos[0], ambPos[1], h.lat, h.lng);
+      if (km < bestKm) {
+        bestKm = km;
+        nearestIdx = idx;
+      }
+    });
+    const nearest = MEERUT_HOSPITALS[nearestIdx];
+    setCustomDest(null);
+    setDestLabelOverride(nearest.name);
+    setSelectedHospitalIdx(nearestIdx);
+    setToast(`Nearest Hospital: ${nearest.name} (${bestKm.toFixed(1)} km away)`);
+    await handleCalculateRoute(ambPos[0], ambPos[1], activeAmbulanceId, nearest);
+  };
+
+  const handleSelectHospitalPoint = async (hospital: { name: string; lat: number; lng: number }) => {
+    const idx = MEERUT_HOSPITALS.findIndex((h) => h.name === hospital.name);
+    setCustomDest(null);
+    setDestLabelOverride(hospital.name);
+    if (idx >= 0) setSelectedHospitalIdx(idx);
+    await handleCalculateRoute(ambPos[0], ambPos[1], activeAmbulanceId, hospital);
   };
 
   const handleToggleLiveGps = () => {
@@ -1299,15 +1349,28 @@ export default function App() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-[#D4D4D8]">Destination Hospital</label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-medium text-[#D4D4D8]">Destination Hospital</label>
+                    <button
+                      type="button"
+                      onClick={handleSelectNearestHospital}
+                      className="text-[11px] font-semibold px-2 py-0.5 rounded bg-[#00D6A0]/15 hover:bg-[#00D6A0]/25 text-[#00D6A0] border border-[#00D6A0]/40 cursor-pointer"
+                    >
+                      Nearest Hospital
+                    </button>
+                  </div>
                   <select
                     value={selectedHospitalIdx}
-                    onChange={(e) => setSelectedHospitalIdx(Number(e.target.value))}
+                    onChange={(e) => {
+                      setCustomDest(null);
+                      setDestLabelOverride(null);
+                      setSelectedHospitalIdx(Number(e.target.value));
+                    }}
                     className="w-full bg-[#0B1220] border border-[#1E293B] focus:border-[#F8FAFC] outline-none rounded-lg px-3 py-2 text-sm text-[#F8FAFC]"
                   >
                     {MEERUT_HOSPITALS.map((h, i) => (
                       <option key={h.name} value={i}>
-                        {h.name}
+                        {h.name} ({haversineKm(ambPos[0], ambPos[1], h.lat, h.lng).toFixed(1)} km)
                       </option>
                     ))}
                   </select>
@@ -2024,6 +2087,7 @@ export default function App() {
                 sections={sections}
                 ambulances={ambulances}
                 predictions={predictions}
+                hospitals={MEERUT_HOSPITALS}
                 activeAmbulanceId={activeAmbulanceId}
                 ambulancePos={ambPos}
                 destinationPos={[destination.lat, destination.lng]}
@@ -2034,6 +2098,7 @@ export default function App() {
                 isLiveGps={isLiveGpsTracking}
                 gpsAccuracyM={gpsAccuracyM}
                 crossingAlertOverride={crossingAlertOverride}
+                onSelectHospital={handleSelectHospitalPoint}
                 onMapClick={handleMapClick}
               />
             </div>
@@ -2057,7 +2122,7 @@ export default function App() {
                 Driver
               </button>
             </div>
-            <div className={`${driverAuthed ? 'grid-cols-4' : 'grid-cols-3'} grid sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2`}>
+            <div className={`${driverAuthed ? 'grid-cols-5' : 'grid-cols-4'} grid sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2`}>
               <select
                 value={activeAmbulanceId}
                 onChange={(e) => handleSelectAmbulance(e.target.value)}
@@ -2088,6 +2153,14 @@ export default function App() {
                   </option>
                 ))}
               </select>
+              <button
+                onClick={handleSelectNearestHospital}
+                className="justify-center px-2 py-1.5 sm:py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 bg-[#00D6A0]/15 hover:bg-[#00D6A0]/25 text-[#00D6A0] border border-[#00D6A0]/40 cursor-pointer"
+                title="Route to nearest Meerut hospital"
+              >
+                <MapPin className="w-3 h-3" />
+                Nearest
+              </button>
               <button
                 onClick={handleToggleLiveGps}
                 className={`justify-center px-2 py-1.5 sm:py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 border cursor-pointer ${
@@ -2199,6 +2272,7 @@ export default function App() {
                 sections={sections}
                 ambulances={ambulances}
                 predictions={predictions}
+                hospitals={MEERUT_HOSPITALS}
                 activeAmbulanceId={activeAmbulanceId}
                 ambulancePos={ambPos}
                 destinationPos={[destination.lat, destination.lng]}
@@ -2209,6 +2283,7 @@ export default function App() {
                 isLiveGps={isLiveGpsTracking}
                 gpsAccuracyM={gpsAccuracyM}
                 crossingAlertOverride={crossingAlertOverride}
+                onSelectHospital={handleSelectHospitalPoint}
                 onMapClick={handleMapClick}
               />
             </div>

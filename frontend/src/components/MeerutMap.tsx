@@ -2,11 +2,18 @@ import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import type { Ambulance, Crossing, RailwaySection, RouteCalculateResponse, TrainPrediction } from '../types';
 
+interface HospitalPoint {
+  name: string;
+  lat: number;
+  lng: number;
+}
+
 interface MeerutMapProps {
   crossings: Crossing[];
   sections: RailwaySection[];
   ambulances: Ambulance[];
   predictions?: TrainPrediction[];
+  hospitals?: HospitalPoint[];
   activeAmbulanceId: string;
   ambulancePos: [number, number];
   destinationPos: [number, number];
@@ -22,6 +29,7 @@ interface MeerutMapProps {
     state: 'open' | 'warning' | 'closed';
     countdownLabel?: string;
   } | null;
+  onSelectHospital?: (hospital: HospitalPoint) => void;
   onMapClick?: (lat: number, lng: number) => void;
 }
 
@@ -52,6 +60,7 @@ export function MeerutMap({
   sections,
   ambulances,
   predictions = [],
+  hospitals = [],
   activeAmbulanceId,
   ambulancePos,
   destinationPos,
@@ -62,6 +71,7 @@ export function MeerutMap({
   isLiveGps = false,
   gpsAccuracyM = null,
   crossingAlertOverride = null,
+  onSelectHospital,
   onMapClick,
 }: MeerutMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -490,28 +500,57 @@ export function MeerutMap({
       .bindTooltip(`${activeAmb?.callsign || activeAmbulanceId}${alarmActive ? ' — EMERGENCY ALARM ACTIVE' : ' (Active Unit)'}`)
       .addTo(group);
 
+    // 5. All Meerut Hospitals on the Map (clickable to route immediately)
+    const distKm = (lat1: number, lng1: number, lat2: number, lng2: number) => {
+      const r = 6371;
+      const dLat = ((lat2 - lat1) * Math.PI) / 180;
+      const dLng = ((lng2 - lng1) * Math.PI) / 180;
+      const a =
+        Math.sin(dLat / 2) ** 2 +
+        Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
+      return 2 * r * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    };
+
+    for (const h of hospitals) {
+      const isSelected =
+        Math.abs(h.lat - destinationPos[0]) < 0.0005 && Math.abs(h.lng - destinationPos[1]) < 0.0005;
+      if (isSelected) continue; // drawn as primary destination marker below
+
+      const km = distKm(ambulancePos[0], ambulancePos[1], h.lat, h.lng).toFixed(1);
+      const hospIcon = L.divIcon({
+        className: 'railclear-hospital-icon',
+        html: `<div style="display:flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:6px;background:#0B1220;border:2px solid #299CFF;color:#299CFF;font-weight:800;font-size:12px;box-shadow:0 2px 6px rgba(0,0,0,0.45)">H</div>`,
+        iconSize: [24, 24],
+        iconAnchor: [12, 12],
+      });
+      const m = L.marker([h.lat, h.lng], { icon: hospIcon })
+        .bindTooltip(`${h.name} (${km} km) — Click to route`)
+        .addTo(group);
+      if (onSelectHospital) {
+        m.on('click', () => onSelectHospital(h));
+      }
+    }
+
+    const destKm = distKm(ambulancePos[0], ambulancePos[1], destinationPos[0], destinationPos[1]).toFixed(1);
     const destIcon = L.divIcon({
       className: 'railclear-dest-icon',
-      html: `<div style="background:#0284c7;color:#fff;font-weight:700;font-size:11px;padding:3px 7px;border-radius:9999px;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.45);white-space:nowrap">HOSPITAL</div>`,
-      iconSize: [74, 24],
-      iconAnchor: [37, 12],
+      html: `<div style="display:flex;align-items:center;gap:4px;background:#299CFF;color:#fff;font-weight:700;font-size:10px;padding:3px 7px;border-radius:9999px;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.45);white-space:nowrap"><span>H</span><span>${destKm} km</span></div>`,
+      iconSize: [68, 24],
+      iconAnchor: [34, 12],
     });
-    L.marker(destinationPos, { icon: destIcon }).bindTooltip(destinationName).addTo(group);
-  }, [crossings, sections, ambulances, predictions, activeAmbulanceId, ambulancePos, destinationPos, destinationName, routeResult, alarmActive, isLiveGps, gpsAccuracyM, crossingAlertOverride]);
+    L.marker(destinationPos, { icon: destIcon }).bindTooltip(`${destinationName} (${destKm} km)`).addTo(group);
+  }, [crossings, sections, ambulances, predictions, hospitals, activeAmbulanceId, ambulancePos, destinationPos, destinationName, routeResult, alarmActive, isLiveGps, gpsAccuracyM, crossingAlertOverride, onSelectHospital]);
 
-  // Google Maps-style navigation auto-zoom & follow camera when driving
+  // Smooth Google Maps-style navigation auto-zoom & follow camera when driving
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
     if (isDriving && !prevDrivingRef.current) {
       setFollowCamera(true);
-      map.flyTo(ambulancePos, 16, { animate: true, duration: 0.9 });
+      map.flyTo(ambulancePos, Math.max(map.getZoom(), 15), { animate: true, duration: 0.7 });
     } else if (isDriving && followCamera) {
-      map.panTo(ambulancePos, { animate: true, duration: 0.5 });
-      if (map.getZoom() < 16) {
-        map.setZoom(16, { animate: true });
-      }
+      map.panTo(ambulancePos, { animate: true, duration: 0.4, noMoveStart: true });
     } else if (!isDriving && routeResult && lastFittedRouteRef.current !== routeResult) {
       const activeGeom = (routeResult.recommended_route || routeResult.primary_route).geometry;
       if (activeGeom.length >= 2) {
