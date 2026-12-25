@@ -287,7 +287,7 @@ export function RoutePlannerPanel({
   return (
     <aside
       aria-label="Route planning panel"
-      className={`w-full sm:w-[376px] max-h-[calc(100vh-160px)] flex flex-col rounded-xl border overflow-hidden transition-colors ${panelCls}`}
+      className={`w-full lg:w-[368px] lg:max-h-[calc(100vh-220px)] flex flex-col rounded-xl border overflow-hidden transition-colors ${panelCls}`}
     >
       {/* 1. Top Transport Mode Bar */}
       <div className={`px-3 py-2.5 border-b ${dividerCls} flex items-center justify-between gap-1`}>

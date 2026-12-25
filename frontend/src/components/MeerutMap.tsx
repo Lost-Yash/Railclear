@@ -541,24 +541,24 @@ export function MeerutMap({
       <div ref={containerRef} className="w-full h-full" />
 
       {/* Top-Right Map Controls: Navigation Zoom Badge, Re-center GPS, Reset View */}
-      <div className="absolute top-3 right-3 z-[1000] flex items-center gap-2">
+      <div className="absolute top-2.5 right-2.5 z-[450] flex flex-wrap justify-end items-center gap-1.5 max-w-[75%]">
         {isDriving && (
-          <span className="px-2.5 py-1 rounded-full bg-[#0B1220]/90 border border-[#00D6A0]/50 text-[#00D6A0] text-xs font-semibold">
-            Navigation Zoom (16x)
+          <span className="px-2 py-1 rounded-full bg-[#0B1220]/90 border border-[#00D6A0]/50 text-[#00D6A0] text-[10px] sm:text-xs font-semibold">
+            Zoom 16x
           </span>
         )}
         {isDriving && !followCamera && (
           <button
             onClick={handleRecenter}
-            className="px-3 py-1 rounded-full bg-[#299CFF] hover:bg-[#1D84E8] text-white text-xs font-semibold cursor-pointer"
+            className="px-2.5 py-1 rounded-full bg-[#299CFF] hover:bg-[#1D84E8] text-white text-[10px] sm:text-xs font-semibold cursor-pointer"
           >
-            Re-center GPS
+            Re-center
           </button>
         )}
         <button
           onClick={handleResetView}
           title="Reset view to Meerut corridor"
-          className="px-2.5 py-1 rounded-lg bg-[#101A2C]/95 hover:bg-[#1E293B] border border-[#1E293B] text-[#F8FAFC] text-xs font-medium cursor-pointer shadow-md"
+          className="px-2 py-1 rounded-lg bg-[#101A2C]/95 hover:bg-[#1E293B] border border-[#1E293B] text-[#F8FAFC] text-[10px] sm:text-xs font-medium cursor-pointer shadow-md"
         >
           Reset View
         </button>
@@ -570,7 +570,7 @@ export function MeerutMap({
         onClick={handleToggleMapStyle}
         title={mapStyle === 'street' ? 'Switch to Satellite Hybrid View' : 'Switch to Street Map View'}
         aria-label={mapStyle === 'street' ? 'Switch to Satellite view' : 'Switch to Street map view'}
-        className="group absolute bottom-7 right-3 z-[1000] w-[72px] h-[72px] rounded-xl overflow-hidden border-2 border-white shadow-[0_4px_16px_rgba(0,0,0,0.45)] hover:scale-105 transition-transform duration-150 cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500"
+        className="group absolute bottom-6 right-2.5 sm:bottom-7 sm:right-3 z-[450] w-[56px] h-[56px] sm:w-[72px] sm:h-[72px] rounded-xl overflow-hidden border-2 border-white shadow-[0_4px_16px_rgba(0,0,0,0.45)] hover:scale-105 transition-transform duration-150 cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500"
       >
         {mapStyle === 'street' ? (
           /* Preview showing Satellite terrain */

@@ -766,16 +766,16 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#070B16] text-[#F8FAFC]">
+    <div className="min-h-screen flex flex-col bg-[#070B16] text-[#F8FAFC] overflow-x-hidden">
       {/* Command Centre Navigation Bar */}
-      <header className="sticky top-0 z-[1100] border-b border-[#1E293B] bg-[#0B1220]/95 backdrop-blur-md px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+      <header className="sticky top-0 z-[1100] border-b border-[#1E293B] bg-[#0B1220]/95 backdrop-blur-md px-3 sm:px-4 py-2 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2">
         {/* Left: Brand Logo */}
         <button
           onClick={() => setViewMode('landing')}
-          className="flex items-center gap-2.5 text-left group cursor-pointer focus:outline-none"
+          className="flex items-center gap-2 text-left group cursor-pointer focus:outline-none shrink-0"
           title="Back to RailClear Home"
         >
-          <div className="h-9 w-9 rounded-lg bg-[#101A2C] border border-[#1E293B] flex items-center justify-center shadow-[0_0_16px_rgba(0,214,160,0.15)]">
+          <div className="h-8 w-8 sm:h-9 sm:w-9 rounded-lg bg-[#101A2C] border border-[#1E293B] flex items-center justify-center shadow-[0_0_16px_rgba(0,214,160,0.15)]">
             <svg viewBox="0 0 28 28" className="w-5 h-5" fill="none" aria-hidden="true">
               <path d="M5 22L10 6H18L23 22" stroke="#00D6A0" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
               <path d="M8 15H20M6.5 19H21.5M9.5 11H18.5" stroke="#94A3B8" strokeWidth="1.8" strokeLinecap="round" />
@@ -783,17 +783,17 @@ export default function App() {
             </svg>
           </div>
           <div>
-            <div className="text-sm font-bold tracking-[0.08em] text-[#F8FAFC] leading-none group-hover:text-[#00D6A0] transition">
+            <div className="text-xs sm:text-sm font-bold tracking-[0.08em] text-[#F8FAFC] leading-none group-hover:text-[#00D6A0] transition">
               RAILCLEAR
             </div>
-            <div className="text-[9px] font-semibold tracking-[0.18em] text-[#94A3B8] mt-1">
+            <div className="text-[8px] sm:text-[9px] font-semibold tracking-[0.16em] text-[#94A3B8] mt-1">
               EMERGENCY INTELLIGENCE
             </div>
           </div>
         </button>
 
-        {/* Centre Navigation */}
-        <nav className="flex flex-wrap items-center gap-1 bg-[#070B16]/80 p-1 rounded-lg border border-[#1E293B]">
+        {/* Centre Navigation (single scrollable row on mobile, centered on laptop) */}
+        <nav className="order-3 lg:order-2 w-full lg:w-auto flex items-center gap-1 bg-[#070B16]/80 p-1 rounded-lg border border-[#1E293B] overflow-x-auto flex-nowrap">
           {(
             [
               ['overview', 'Overview', 'ambulance', Activity],
@@ -812,13 +812,13 @@ export default function App() {
                   setNavSection(secId);
                   setActiveTab(tab);
                 }}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-medium transition cursor-pointer ${
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-medium transition cursor-pointer whitespace-nowrap shrink-0 ${
                   active
                     ? 'bg-[#101A2C] text-[#00D6A0] border border-[#00D6A0]/35'
                     : 'text-[#94A3B8] hover:text-[#F8FAFC] border border-transparent'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" />
+                <Icon className="w-3.5 h-3.5 shrink-0" />
                 {label}
               </button>
             );
@@ -826,7 +826,7 @@ export default function App() {
         </nav>
 
         {/* Right: Live Indicator, Notifications, Profile */}
-        <div className="flex items-center gap-2 text-xs relative">
+        <div className="order-2 lg:order-3 flex items-center gap-2 text-xs relative shrink-0">
           <span
             className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-medium ${
               wsConnected
@@ -1935,10 +1935,10 @@ export default function App() {
             </div>
           </div>
 
-          <div className="relative flex-1 min-h-[440px]">
-            {/* Floating Google Maps-style Live Location & Route Planner Panel */}
+          <div className="flex flex-col-reverse lg:block lg:relative flex-1 gap-3 lg:gap-0">
+            {/* Route Planner Panel: cleanly stacked BELOW map on mobile, floating OVER top-left on laptops */}
             {plannerOpen ? (
-              <div className="absolute top-3 left-3 right-3 sm:right-auto z-[1000]">
+              <div className="w-full lg:w-auto lg:absolute lg:top-3 lg:left-3 lg:z-[500]">
                 <RoutePlannerPanel
                   startPos={ambPos}
                   destPos={[destination.lat, destination.lng]}
@@ -1960,32 +1960,36 @@ export default function App() {
                 />
               </div>
             ) : (
-              <button
-                onClick={() => setPlannerOpen(true)}
-                className="absolute top-3 left-3 z-[1000] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white text-zinc-900 hover:bg-zinc-100 border border-zinc-300 shadow-md text-xs font-semibold cursor-pointer"
-              >
-                <Navigation className="w-3.5 h-3.5 text-blue-600" />
-                Directions
-              </button>
+              <div className="lg:absolute lg:top-3 lg:left-3 lg:z-[500]">
+                <button
+                  onClick={() => setPlannerOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white text-zinc-900 hover:bg-zinc-100 border border-zinc-300 shadow-md text-xs font-semibold cursor-pointer"
+                >
+                  <Navigation className="w-3.5 h-3.5 text-blue-600" />
+                  Directions
+                </button>
+              </div>
             )}
 
-            <MeerutMap
-              crossings={crossings}
-              sections={sections}
-              ambulances={ambulances}
-              predictions={predictions}
-              activeAmbulanceId={activeAmbulanceId}
-              ambulancePos={ambPos}
-              destinationPos={[destination.lat, destination.lng]}
-              destinationName={destination.name}
-              routeResult={routeResult}
-              alarmActive={Boolean(activeAlarmBanner)}
-              isDriving={isSimulatingDrive || isLiveGpsTracking}
-              isLiveGps={isLiveGpsTracking}
-              gpsAccuracyM={gpsAccuracyM}
-              crossingAlertOverride={crossingAlertOverride}
-              onMapClick={handleMapClick}
-            />
+            <div className="w-full h-[52vh] min-h-[320px] lg:h-[calc(100vh-190px)] lg:min-h-[500px]">
+              <MeerutMap
+                crossings={crossings}
+                sections={sections}
+                ambulances={ambulances}
+                predictions={predictions}
+                activeAmbulanceId={activeAmbulanceId}
+                ambulancePos={ambPos}
+                destinationPos={[destination.lat, destination.lng]}
+                destinationName={destination.name}
+                routeResult={routeResult}
+                alarmActive={Boolean(activeAlarmBanner)}
+                isDriving={isSimulatingDrive || isLiveGpsTracking}
+                isLiveGps={isLiveGpsTracking}
+                gpsAccuracyM={gpsAccuracyM}
+                crossingAlertOverride={crossingAlertOverride}
+                onMapClick={handleMapClick}
+              />
+            </div>
           </div>
         </section>
         )}
