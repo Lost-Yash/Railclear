@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
-import type { Ambulance, Crossing, RailwaySection, RouteCalculateResponse } from '../types';
+import type { Ambulance, Crossing, RailwaySection, RouteCalculateResponse, TrainPrediction } from '../types';
 
 interface MeerutMapProps {
   crossings: Crossing[];
   sections: RailwaySection[];
   ambulances: Ambulance[];
+  predictions?: TrainPrediction[];
   activeAmbulanceId: string;
   ambulancePos: [number, number];
   destinationPos: [number, number];
@@ -13,23 +14,44 @@ interface MeerutMapProps {
   routeResult: RouteCalculateResponse | null;
   alarmActive?: boolean;
   isDriving?: boolean;
+  isLiveGps?: boolean;
+  gpsAccuracyM?: number | null;
+  /** Optional live crossing countdown badge override for demo/alerts */
+  crossingAlertOverride?: {
+    crossingId: string;
+    state: 'open' | 'warning' | 'closed';
+    countdownLabel?: string;
+  } | null;
   onMapClick?: (lat: number, lng: number) => void;
 }
 
 function getCrossingColor(c: Crossing): string {
-  if (c.crossing_type !== 'level_crossing') return '#38bdf8'; // sky blue for overbridge/underpass
+  if (c.crossing_type !== 'level_crossing') return '#299CFF'; // info blue for overbridge/underpass
   const ver = c.status?.verified_status || 'Unverified';
   const pred = c.status?.predicted_status || 'Unknown';
-  if (ver === 'Verified Closed' || pred === 'Expected Closure (Predicted)') return '#ef4444';
-  if (pred === 'Train Approaching (Predicted)') return '#f59e0b';
-  if (pred === 'Stale Data' || pred === 'Unknown') return '#a855f7';
-  return '#10b981';
+  if (ver === 'Verified Closed' || pred === 'Expected Closure (Predicted)') return '#FF4057';
+  if (pred === 'Train Approaching (Predicted)') return '#FFB020';
+  if (pred === 'Stale Data' || pred === 'Unknown') return '#94A3B8';
+  return '#00D6A0';
+}
+
+const MAP_STYLE_STORAGE_KEY = 'railclear_map_style';
+type MapStyle = 'street' | 'satellite';
+
+function loadSavedMapStyle(): MapStyle {
+  try {
+    const val = window.localStorage.getItem(MAP_STYLE_STORAGE_KEY);
+    return val === 'satellite' ? 'satellite' : 'street';
+  } catch {
+    return 'street';
+  }
 }
 
 export function MeerutMap({
   crossings,
   sections,
   ambulances,
+  predictions = [],
   activeAmbulanceId,
   ambulancePos,
   destinationPos,
@@ -37,11 +59,17 @@ export function MeerutMap({
   routeResult,
   alarmActive = false,
   isDriving = false,
+  isLiveGps = false,
+  gpsAccuracyM = null,
+  crossingAlertOverride = null,
   onMapClick,
 }: MeerutMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerGroupRef = useRef<L.LayerGroup | null>(null);
+  const streetLayerRef = useRef<L.TileLayer | null>(null);
+  const satelliteGroupRef = useRef<L.LayerGroup | null>(null);
+  const [mapStyle, setMapStyle] = useState<MapStyle>(loadSavedMapStyle);
   const [followCamera, setFollowCamera] = useState(true);
   const prevDrivingRef = useRef(false);
   const lastFittedRouteRef = useRef<RouteCalculateResponse | null>(null);
@@ -55,13 +83,47 @@ export function MeerutMap({
       zoomControl: true,
     });
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    // Standard Street View (OpenStreetMap — free, no API key)
+    const streetLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap contributors',
       maxZoom: 19,
-    }).addTo(map);
+    });
+
+    // Satellite Hybrid View (Esri World Imagery + transparent road/place labels — free, no API key)
+    const satelliteImagery = L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      {
+        attribution: 'Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics',
+        maxZoom: 19,
+      }
+    );
+    const satelliteRoadsOverlay = L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
+      {
+        maxZoom: 19,
+        opacity: 0.9,
+      }
+    );
+    const satelliteLabelsOverlay = L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+      {
+        maxZoom: 19,
+        opacity: 0.95,
+      }
+    );
+    const satelliteGroup = L.layerGroup([satelliteImagery, satelliteRoadsOverlay, satelliteLabelsOverlay]);
+
+    // Apply initial saved map style
+    if (loadSavedMapStyle() === 'satellite') {
+      satelliteGroup.addTo(map);
+    } else {
+      streetLayer.addTo(map);
+    }
 
     const group = L.layerGroup().addTo(map);
     mapRef.current = map;
+    streetLayerRef.current = streetLayer;
+    satelliteGroupRef.current = satelliteGroup;
     layerGroupRef.current = group;
 
     const handleDragStart = () => setFollowCamera(false);
@@ -77,9 +139,40 @@ export function MeerutMap({
       map.off('dragstart', handleDragStart);
       map.remove();
       mapRef.current = null;
+      streetLayerRef.current = null;
+      satelliteGroupRef.current = null;
       layerGroupRef.current = null;
     };
   }, []);
+
+  // Switch between Street and Satellite (Hybrid) without affecting zoom, center, routes, or markers
+  useEffect(() => {
+    const map = mapRef.current;
+    const streetLayer = streetLayerRef.current;
+    const satelliteGroup = satelliteGroupRef.current;
+    if (!map || !streetLayer || !satelliteGroup) return;
+
+    if (mapStyle === 'satellite') {
+      if (map.hasLayer(streetLayer)) map.removeLayer(streetLayer);
+      if (!map.hasLayer(satelliteGroup)) satelliteGroup.addTo(map);
+      // Keep overlay layers beneath vector routes & markers
+      satelliteGroup.eachLayer((l) => {
+        if ('bringToBack' in l && typeof (l as L.TileLayer).bringToBack === 'function') {
+          (l as L.TileLayer).bringToBack();
+        }
+      });
+    } else {
+      if (map.hasLayer(satelliteGroup)) map.removeLayer(satelliteGroup);
+      if (!map.hasLayer(streetLayer)) streetLayer.addTo(map);
+      streetLayer.bringToBack();
+    }
+
+    try {
+      window.localStorage.setItem(MAP_STYLE_STORAGE_KEY, mapStyle);
+    } catch {
+      // ignore storage errors
+    }
+  }, [mapStyle]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -126,10 +219,10 @@ export function MeerutMap({
           dashArray: '10 8',
         }).addTo(group);
         L.polyline(primaryGeom, {
-          color: '#ef4444',
+          color: '#FF4057',
           weight: 4,
           dashArray: '10 8',
-          opacity: 0.9,
+          opacity: 0.95,
         })
           .bindTooltip(
             `Delayed Primary Route: ${Math.round(routeResult.primary_route.duration_sec / 60)}m driving (+${Math.round(
@@ -138,16 +231,16 @@ export function MeerutMap({
           )
           .addTo(group);
       } else {
-        // Active clear primary route: Google Maps blue (#4285F4) with dark blue casing (#1d4ed8)
+        // Active clear primary route: Command Centre blue (#299CFF)
         L.polyline(primaryGeom, {
-          color: '#1e3a8a',
+          color: '#0C4A6E',
           weight: 12,
           opacity: 0.9,
           lineCap: 'round',
           lineJoin: 'round',
         }).addTo(group);
         L.polyline(primaryGeom, {
-          color: '#4285f4',
+          color: '#299CFF',
           weight: 7,
           opacity: 1,
           lineCap: 'round',
@@ -160,14 +253,14 @@ export function MeerutMap({
       if (routeResult.recommended_route) {
         const recGeom = routeResult.recommended_route.geometry;
         L.polyline(recGeom, {
-          color: '#064e3b',
+          color: '#064E3B',
           weight: 12,
           opacity: 0.95,
           lineCap: 'round',
           lineJoin: 'round',
         }).addTo(group);
         L.polyline(recGeom, {
-          color: '#10b981',
+          color: '#00D6A0',
           weight: 7,
           opacity: 1,
           lineCap: 'round',
@@ -196,32 +289,117 @@ export function MeerutMap({
       }
     }
 
-    // 3. Crossings
+    // 3. Crossings with clear Railway Gate status badges & countdown timers
     for (const c of crossings) {
-      const color = getCrossingColor(c);
+      const isOverride = crossingAlertOverride && crossingAlertOverride.crossingId === c.crossing_id;
       const isLevel = c.crossing_type === 'level_crossing';
+      const pred = c.status?.predicted_status ?? 'Unknown';
+      const ver = c.status?.verified_status ?? 'Unverified';
+
+      let color = getCrossingColor(c);
+      let badgeText = isLevel ? 'OPEN' : 'OVERPASS';
+      let badgeBg = isLevel ? '#065f46' : '#0c4a6e';
+      let badgeBorder = isLevel ? '#10b981' : '#38bdf8';
+
+      if (isOverride) {
+        if (crossingAlertOverride.state === 'closed') {
+          color = '#FF4057';
+          badgeText = 'CLOSED';
+          badgeBg = '#2A0E16';
+          badgeBorder = '#FF4057';
+        } else if (crossingAlertOverride.state === 'warning') {
+          color = '#FFB020';
+          badgeText = crossingAlertOverride.countdownLabel
+            ? `CLOSING ${crossingAlertOverride.countdownLabel}`
+            : 'CLOSING SOON';
+          badgeBg = '#261C0A';
+          badgeBorder = '#FFB020';
+        } else {
+          color = '#00D6A0';
+          badgeText = 'OPEN';
+          badgeBg = '#06261E';
+          badgeBorder = '#00D6A0';
+        }
+      } else if (isLevel) {
+        if (ver === 'Verified Closed' || pred === 'Expected Closure (Predicted)') {
+          badgeText = 'CLOSED';
+          badgeBg = '#2A0E16';
+          badgeBorder = '#FF4057';
+        } else if (pred === 'Train Approaching (Predicted)') {
+          badgeText = 'CLOSING SOON';
+          badgeBg = '#261C0A';
+          badgeBorder = '#FFB020';
+        } else if (pred === 'Stale Data' || pred === 'Unknown') {
+          badgeText = 'UNKNOWN';
+          badgeBg = '#101A2C';
+          badgeBorder = '#94A3B8';
+        } else {
+          badgeBg = '#06261E';
+          badgeBorder = '#00D6A0';
+        }
+      }
+
       const marker = L.circleMarker([c.latitude, c.longitude], {
-        radius: isLevel ? 9 : 7,
-        color: '#0f172a',
+        radius: isOverride && crossingAlertOverride.state !== 'open' ? 11 : isLevel ? 9 : 7,
+        color: '#070B16',
         weight: 2,
         fillColor: color,
         fillOpacity: 0.95,
       });
 
-      const pred = c.status?.predicted_status ?? 'Unknown';
-      const ver = c.status?.verified_status ?? 'Unverified';
+      const nearestPred = predictions.find((p) => p.crossing_id === c.crossing_id);
+      const nearestTrainHtml = nearestPred
+        ? `${nearestPred.train_number} ${nearestPred.train_name}`
+        : 'No approaching train';
+      const closureHtml = nearestPred
+        ? `${new Date(nearestPred.estimated_arrival).toLocaleTimeString()} – ${new Date(
+            nearestPred.estimated_clearance
+          ).toLocaleTimeString()}`
+        : 'No closure predicted';
+      const confHtml = nearestPred ? `${Math.round(nearestPred.confidence * 100)}%` : 'N/A';
+      const lastUpdatedHtml = c.status?.timestamp
+        ? new Date(c.status.timestamp).toLocaleTimeString()
+        : 'N/A';
+
       marker.bindPopup(
-        `<div style="min-width:210px;color:#0f172a">
-          <div style="font-weight:700;font-size:13px;margin-bottom:4px">${c.name}</div>
-          <div style="font-size:11px;color:#475569;margin-bottom:6px">${c.crossing_id} • ${
-            isLevel ? 'Level Crossing' : c.crossing_type.toUpperCase()
-          }</div>
-          <div style="font-size:12px"><strong>Predicted:</strong> ${pred}</div>
-          <div style="font-size:12px"><strong>Verified:</strong> ${ver}</div>
-          <div style="font-size:11px;color:#64748b;margin-top:4px">Stations: ${c.adjacent_stations || 'N/A'}</div>
+        `<div style="min-width:250px;color:#F8FAFC;font-family:Inter,system-ui,sans-serif">
+          <div style="display:flex;justify-content:space-between;align-items:start;gap:8px;margin-bottom:6px">
+            <div>
+              <div style="font-weight:700;font-size:13px;line-height:1.25">${c.name}</div>
+              <div style="font-size:11px;color:#94A3B8;margin-top:2px">${c.crossing_id} • ${
+                isLevel ? 'Level Crossing' : c.crossing_type.toUpperCase()
+              }</div>
+            </div>
+            <span style="font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;background:${badgeBg};border:1px solid ${badgeBorder};color:${badgeBorder};white-space:nowrap">${badgeText}</span>
+          </div>
+          <div style="border-top:1px solid #1E293B;padding-top:6px;display:grid;gap:4px;font-size:11px">
+            <div style="display:flex;justify-content:space-between;gap:8px"><span style="color:#94A3B8">Predicted</span><span style="font-weight:600">${pred}</span></div>
+            <div style="display:flex;justify-content:space-between;gap:8px"><span style="color:#94A3B8">Verified</span><span style="font-weight:600">${ver}</span></div>
+            <div style="display:flex;justify-content:space-between;gap:8px"><span style="color:#94A3B8">Nearest Train</span><span style="font-weight:600;color:#299CFF;text-align:right">${nearestTrainHtml}</span></div>
+            <div style="display:flex;justify-content:space-between;gap:8px"><span style="color:#94A3B8">Est. Closure</span><span style="font-weight:600">${closureHtml}</span></div>
+            <div style="display:flex;justify-content:space-between;gap:8px"><span style="color:#94A3B8">Confidence</span><span style="font-weight:600;color:#00D6A0">${confHtml}</span></div>
+            <div style="display:flex;justify-content:space-between;gap:8px"><span style="color:#94A3B8">Last Updated</span><span>${lastUpdatedHtml}</span></div>
+            <div style="margin-top:4px;padding:5px 7px;border-radius:6px;background:#101A2C;border:1px solid #1E293B;color:#94A3B8;font-size:10px">
+              <strong style="color:#F8FAFC">Alt. Route:</strong> Bypass via Delhi Road Flyover (ROB-MRT-01)
+            </div>
+          </div>
         </div>`
       );
       marker.addTo(group);
+
+      // Compact floating gate status pill next to level crossings
+      if (isLevel) {
+        const badgeIcon = L.divIcon({
+          className: 'railclear-gate-badge',
+          html: `<div style="display:inline-flex;align-items:center;gap:4px;background:${badgeBg};color:#f4f4f5;border:1px solid ${badgeBorder};font-size:9px;font-weight:700;letter-spacing:0.03em;padding:1.5px 5px;border-radius:4px;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,0.6)">
+            <span style="width:5px;height:5px;border-radius:9999px;background:${badgeBorder};display:inline-block"></span>
+            ${badgeText}
+          </div>`,
+          iconSize: [0, 0],
+          iconAnchor: [-10, 8],
+        });
+        L.marker([c.latitude, c.longitude], { icon: badgeIcon, interactive: false }).addTo(group);
+      }
     }
 
     // 4. Multi-Ambulance Fleet & Destination Markers
@@ -272,6 +450,31 @@ export function MeerutMap({
       }
     }
 
+    // Pulsing Google Maps-style blue live-location dot when real GPS tracking is active
+    if (isLiveGps) {
+      if (gpsAccuracyM && gpsAccuracyM > 0 && gpsAccuracyM < 2000) {
+        L.circle(ambulancePos, {
+          radius: gpsAccuracyM,
+          color: '#3b82f6',
+          weight: 1,
+          fillColor: '#60a5fa',
+          fillOpacity: 0.16,
+          interactive: false,
+        }).addTo(group);
+      }
+
+      const liveDotIcon = L.divIcon({
+        className: 'railclear-live-gps-dot',
+        html: `<div style="position:relative;width:24px;height:24px;display:flex;align-items:center;justify-content:center">
+          <span class="railclear-live-dot-pulse" style="position:absolute;width:22px;height:22px;border-radius:9999px;background:rgba(59,130,246,0.55)"></span>
+          <span style="position:relative;width:14px;height:14px;border-radius:9999px;background:#2563eb;border:2.5px solid #ffffff;box-shadow:0 1px 4px rgba(0,0,0,0.4)"></span>
+        </div>`,
+        iconSize: [24, 24],
+        iconAnchor: [12, 12],
+      });
+      L.marker(ambulancePos, { icon: liveDotIcon, interactive: false, zIndexOffset: 500 }).addTo(group);
+    }
+
     const activeAmb = ambulances.find((a) => a.ambulance_id === activeAmbulanceId);
     const ambIcon = L.divIcon({
       className: 'railclear-amb-icon',
@@ -294,7 +497,7 @@ export function MeerutMap({
       iconAnchor: [37, 12],
     });
     L.marker(destinationPos, { icon: destIcon }).bindTooltip(destinationName).addTo(group);
-  }, [crossings, sections, ambulances, activeAmbulanceId, ambulancePos, destinationPos, destinationName, routeResult, alarmActive]);
+  }, [crossings, sections, ambulances, predictions, activeAmbulanceId, ambulancePos, destinationPos, destinationName, routeResult, alarmActive, isLiveGps, gpsAccuracyM, crossingAlertOverride]);
 
   // Google Maps-style navigation auto-zoom & follow camera when driving
   useEffect(() => {
@@ -324,24 +527,86 @@ export function MeerutMap({
     mapRef.current?.flyTo(ambulancePos, isDriving ? 16 : 14, { animate: true, duration: 0.6 });
   };
 
+  const handleResetView = () => {
+    setFollowCamera(false);
+    mapRef.current?.flyTo([28.965, 77.69], 12, { animate: true, duration: 0.7 });
+  };
+
+  const handleToggleMapStyle = () => {
+    setMapStyle((prev) => (prev === 'street' ? 'satellite' : 'street'));
+  };
+
   return (
-    <div className="relative w-full h-full rounded-xl overflow-hidden border border-slate-800">
+    <div className="relative w-full h-full rounded-xl overflow-hidden border border-[#1E293B] bg-[#0B1220]">
       <div ref={containerRef} className="w-full h-full" />
-      {isDriving && (
-        <div className="absolute top-3 right-3 z-[1000] flex items-center gap-2">
-          <span className="px-2.5 py-1 rounded-full bg-slate-900/90 border border-emerald-500/50 text-emerald-300 text-xs font-semibold shadow-lg">
+
+      {/* Top-Right Map Controls: Navigation Zoom Badge, Re-center GPS, Reset View */}
+      <div className="absolute top-3 right-3 z-[1000] flex items-center gap-2">
+        {isDriving && (
+          <span className="px-2.5 py-1 rounded-full bg-[#0B1220]/90 border border-[#00D6A0]/50 text-[#00D6A0] text-xs font-semibold">
             Navigation Zoom (16x)
           </span>
-          {!followCamera && (
-            <button
-              onClick={handleRecenter}
-              className="px-3 py-1 rounded-full bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold shadow-lg"
-            >
-              Re-center GPS
-            </button>
-          )}
-        </div>
-      )}
+        )}
+        {isDriving && !followCamera && (
+          <button
+            onClick={handleRecenter}
+            className="px-3 py-1 rounded-full bg-[#299CFF] hover:bg-[#1D84E8] text-white text-xs font-semibold cursor-pointer"
+          >
+            Re-center GPS
+          </button>
+        )}
+        <button
+          onClick={handleResetView}
+          title="Reset view to Meerut corridor"
+          className="px-2.5 py-1 rounded-lg bg-[#101A2C]/95 hover:bg-[#1E293B] border border-[#1E293B] text-[#F8FAFC] text-xs font-medium cursor-pointer shadow-md"
+        >
+          Reset View
+        </button>
+      </div>
+
+      {/* Google Maps-style Satellite / Map Toggle Thumbnail (bottom-right above attribution) */}
+      <button
+        type="button"
+        onClick={handleToggleMapStyle}
+        title={mapStyle === 'street' ? 'Switch to Satellite Hybrid View' : 'Switch to Street Map View'}
+        aria-label={mapStyle === 'street' ? 'Switch to Satellite view' : 'Switch to Street map view'}
+        className="group absolute bottom-7 right-3 z-[1000] w-[72px] h-[72px] rounded-xl overflow-hidden border-2 border-white shadow-[0_4px_16px_rgba(0,0,0,0.45)] hover:scale-105 transition-transform duration-150 cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500"
+      >
+        {mapStyle === 'street' ? (
+          /* Preview showing Satellite terrain */
+          <div className="relative w-full h-full bg-[#1f3328]">
+            <div
+              className="absolute inset-0"
+              style={{
+                backgroundImage:
+                  'radial-gradient(circle at 28% 35%, #3a5a40 0%, transparent 45%), radial-gradient(circle at 75% 70%, #2d4739 0%, transparent 50%), linear-gradient(135deg, #1b2e26 0%, #263d31 55%, #16241d 100%)',
+              }}
+            />
+            <svg className="absolute inset-0 w-full h-full opacity-70" viewBox="0 0 72 72">
+              <path d="M 0 46 Q 28 34 72 18" stroke="#e2e8f0" strokeWidth="1.5" fill="none" />
+              <path d="M 18 0 L 42 72" stroke="#cbd5e1" strokeWidth="1" fill="none" opacity="0.6" />
+            </svg>
+            <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/80 via-black/45 to-transparent pt-3 pb-1 text-center">
+              <span className="text-[11px] font-semibold text-white tracking-wide drop-shadow">Satellite</span>
+            </div>
+          </div>
+        ) : (
+          /* Preview showing Street Map grid */
+          <div className="relative w-full h-full bg-[#eef2f6]">
+            <svg className="absolute inset-0 w-full h-full" viewBox="0 0 72 72">
+              <rect width="72" height="72" fill="#e8eef3" />
+              <rect x="6" y="8" width="22" height="18" rx="2" fill="#d3e6d0" />
+              <rect x="44" y="42" width="22" height="20" rx="2" fill="#d3e6d0" />
+              <path d="M 0 38 L 72 22" stroke="#f59e0b" strokeWidth="3.5" fill="none" />
+              <path d="M 32 0 L 40 72" stroke="#ffffff" strokeWidth="3" fill="none" />
+              <path d="M 0 56 L 72 50" stroke="#ffffff" strokeWidth="2.5" fill="none" />
+            </svg>
+            <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-slate-900/80 via-slate-900/40 to-transparent pt-3 pb-1 text-center">
+              <span className="text-[11px] font-semibold text-white tracking-wide drop-shadow">Map</span>
+            </div>
+          </div>
+        )}
+      </button>
     </div>
   );
 }

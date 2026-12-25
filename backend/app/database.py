@@ -1,8 +1,12 @@
 """Database configuration and session management for RailClear."""
 
 import os
+from dotenv import load_dotenv
 from sqlalchemy import create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker
+
+# Load environment variables from backend/.env if present
+load_dotenv()
 
 DATABASE_URL = os.getenv("RAILCLEAR_DATABASE_URL", "sqlite:///./railclear.db")
 

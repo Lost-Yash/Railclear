@@ -11,12 +11,11 @@ import type {
 } from './types';
 
 const RAW_API_URL = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/+$/, '') || '';
-export const API_BASE = RAW_API_URL ? `${RAW_API_URL}/api` : '/api';
+const API_BASE = RAW_API_URL ? `${RAW_API_URL}/api` : '/api';
 
 export function getWebSocketUrl(): string {
   if (RAW_API_URL) {
-    const wsBase = RAW_API_URL.replace(/^http/i, 'ws');
-    return `${wsBase}/ws`;
+    return `${RAW_API_URL.replace(/^http/i, 'ws')}/ws`;
   }
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${protocol}//${window.location.host}/ws`;

@@ -2,21 +2,24 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  BarChart3,
+  Bell,
   BellRing,
   CheckCircle2,
   Clock,
   LocateFixed,
   Map as MapIcon,
+  MapPin,
   Minimize2,
   Navigation,
   Play,
   Plus,
-  Radio,
   RefreshCw,
-  ShieldAlert,
+  Route,
   Siren,
   Square,
   Train,
+  User,
 } from 'lucide-react';
 import {
   calculateRoute,
@@ -41,6 +44,7 @@ import {
   verifyCrossing,
 } from './api';
 import { MeerutMap } from './components/MeerutMap';
+import { RoutePlannerPanel, reverseGeocode, type RoutePlace } from './components/RoutePlannerPanel';
 import { LandingPage } from './components/landing/LandingPage';
 import type { LiveStatusMetrics } from './components/landing/LiveStatusPreview';
 import type {
@@ -66,23 +70,26 @@ const MEERUT_HOSPITALS = [
 
 function statusBadgeClass(status: string): string {
   if (status.includes('Closed') || status.includes('Expected Closure')) {
-    return 'bg-red-500/20 text-red-300 border-red-500/40';
+    return 'bg-[#FF4057]/15 text-[#FF7A8A] border-[#5F1D2B]';
   }
   if (status.includes('Approaching')) {
-    return 'bg-amber-500/20 text-amber-300 border-amber-500/40';
+    return 'bg-[#FFB020]/15 text-[#FFB020] border-[#6B4E16]';
   }
   if (status.includes('Stale') || status.includes('Unknown')) {
-    return 'bg-purple-500/20 text-purple-300 border-purple-500/40';
+    return 'bg-[#1E293B] text-[#D4D4D8] border-[#3F3F46]';
   }
   if (status.includes('Open') || status.includes('Clear')) {
-    return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
+    return 'bg-[#00D6A0]/15 text-[#00D6A0] border-[#0B3A33]';
   }
-  return 'bg-slate-700/60 text-slate-300 border-slate-600';
+  return 'bg-[#1E293B] text-[#94A3B8] border-[#3F3F46]';
 }
 
 export default function App() {
   const [viewMode, setViewMode] = useState<'landing' | 'app'>('landing');
   const [activeTab, setActiveTab] = useState<Tab>('ambulance');
+  const [navSection, setNavSection] = useState<'overview' | 'map' | 'crossings' | 'trains' | 'routing' | 'analytics'>('overview');
+  const [lastSyncAt, setLastSyncAt] = useState<Date>(new Date());
+  const [showNotifMenu, setShowNotifMenu] = useState(false);
   const [crossings, setCrossings] = useState<Crossing[]>([]);
   const [sections, setSections] = useState<RailwaySection[]>([]);
   const [predictions, setPredictions] = useState<TrainPrediction[]>([]);
@@ -109,9 +116,25 @@ export default function App() {
   const lastRoutedPosRef = useRef<[number, number] | null>(null);
   const lastGpsPushAtRef = useRef<number>(0);
   const [selectedHospitalIdx, setSelectedHospitalIdx] = useState<number>(0);
+  const [customDest, setCustomDest] = useState<{ name: string; lat: number; lng: number } | null>(null);
+  const [plannerOpen, setPlannerOpen] = useState<boolean>(true);
+  const [plannerActiveField, setPlannerActiveField] = useState<'start' | 'dest'>('start');
+  const [startLabelOverride, setStartLabelOverride] = useState<string | null>(null);
+  const [destLabelOverride, setDestLabelOverride] = useState<string | null>(null);
+  const lastGeocodedPosRef = useRef<[number, number] | null>(null);
   const [routeResult, setRouteResult] = useState<RouteCalculateResponse | null>(null);
   const [routingLoading, setRoutingLoading] = useState(false);
   const [mapClickMode, setMapClickMode] = useState<'none' | 'ambulance' | 'new_crossing'>('none');
+
+  // 15-second "Simulate Crossing Trap" demo state
+  const [trapPhase, setTrapPhase] = useState<'idle' | 'warning' | 'rerouted' | 'done'>('idle');
+  const [trapCountdownSec, setTrapCountdownSec] = useState<number>(135); // 02:15
+  const trapTimersRef = useRef<number[]>([]);
+  const [crossingAlertOverride, setCrossingAlertOverride] = useState<{
+    crossingId: string;
+    state: 'open' | 'warning' | 'closed';
+    countdownLabel?: string;
+  } | null>(null);
 
   // Live WS feed
   const [wsConnected, setWsConnected] = useState(false);
@@ -128,7 +151,7 @@ export default function App() {
   const [syncingTrains, setSyncingTrains] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
-  const destination = MEERUT_HOSPITALS[selectedHospitalIdx];
+  const destination = customDest ?? MEERUT_HOSPITALS[selectedHospitalIdx];
 
   const loadAll = useCallback(async () => {
     try {
@@ -153,22 +176,29 @@ export default function App() {
       setAlarms(alms);
       setFeedMode(feed.mode);
       setFeedConfigured(feed.live_api_configured);
+      setLastSyncAt(new Date());
     } catch (err) {
       console.error('Failed to load RailClear data', err);
     }
   }, []);
 
   const handleCalculateRoute = useCallback(
-    async (startLat = ambPos[0], startLng = ambPos[1], ambId = activeAmbulanceId) => {
+    async (
+      startLat = ambPos[0],
+      startLng = ambPos[1],
+      ambId = activeAmbulanceId,
+      destOverride?: { name: string; lat: number; lng: number }
+    ) => {
+      const targetDest = destOverride ?? destination;
       setRoutingLoading(true);
       try {
         const res = await calculateRoute({
           ambulance_id: ambId,
           start_lat: startLat,
           start_lng: startLng,
-          dest_lat: destination.lat,
-          dest_lng: destination.lng,
-          dest_name: destination.name,
+          dest_lat: targetDest.lat,
+          dest_lng: targetDest.lng,
+          dest_name: targetDest.name,
         });
         setRouteResult(res);
       } catch (err) {
@@ -278,6 +308,15 @@ export default function App() {
           }).catch(() => {});
         }
 
+        // Reverse-geocode live GPS position into a readable address if moved > ~150m
+        const lastGeo = lastGeocodedPosRef.current;
+        if (!lastGeo || Math.abs(lat - lastGeo[0]) > 0.0014 || Math.abs(lng - lastGeo[1]) > 0.0014) {
+          lastGeocodedPosRef.current = [lat, lng];
+          reverseGeocode(lat, lng).then((place) => {
+            setStartLabelOverride(place.name);
+          });
+        }
+
         // Auto-recalculate best crossing-aware route if moved > ~40m (0.00036 deg)
         const prev = lastRoutedPosRef.current;
         const movedEnough =
@@ -365,6 +404,165 @@ export default function App() {
     }
   };
 
+  const stopTrapTimers = () => {
+    trapTimersRef.current.forEach((id) => window.clearTimeout(id));
+    trapTimersRef.current = [];
+  };
+
+  useEffect(() => {
+    return () => stopTrapTimers();
+  }, []);
+
+  // Countdown tick during WARNING phase of Crossing Trap demo
+  useEffect(() => {
+    if (trapPhase !== 'warning') return;
+    const id = window.setInterval(() => {
+      setTrapCountdownSec((prev) => {
+        const next = Math.max(0, prev - 1);
+        const mm = String(Math.floor(next / 60)).padStart(2, '0');
+        const ss = String(next % 60).padStart(2, '0');
+        setCrossingAlertOverride({
+          crossingId: 'LC-MRT-03',
+          state: 'warning',
+          countdownLabel: `${mm}:${ss}`,
+        });
+        return next;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [trapPhase]);
+
+  const handleSimulateCrossingTrap = async () => {
+    stopTrapTimers();
+    setIsLiveGpsTracking(false);
+    setIsSimulatingDrive(false);
+
+    // Phase 0: Start ambulance approaching Baghpat Road Crossing (LC-MRT-03) on direct route
+    const startPt: [number, number] = [28.948, 77.648];
+    const warnPt: [number, number] = [28.951, 77.657];
+    const bypassPt1: [number, number] = [28.969, 77.674]; // Delhi Road Flyover (ROB-MRT-01)
+    const bypassPt2: [number, number] = [28.966, 77.708];
+    const endPt: [number, number] = [destination.lat, destination.lng];
+
+    setAmbPos(startPt);
+    setStartLabelOverride('Partapur Approach Rd');
+    setGpsSource('Simulated GPS');
+    setGpsUpdatedAt(new Date());
+    setTrapCountdownSec(135); // 02:15
+    setTrapPhase('warning');
+    setCrossingAlertOverride({
+      crossingId: 'LC-MRT-03',
+      state: 'warning',
+      countdownLabel: '02:15',
+    });
+
+    // Try real backend calculation; fall back seamlessly if offline
+    handleCalculateRoute(startPt[0], startPt[1], activeAmbulanceId).catch(() => {});
+    setRouteResult((prev) => {
+      if (prev && prev.recommended_route) return prev;
+      return {
+        ambulance_id: activeAmbulanceId,
+        primary_route: {
+          geometry: [startPt, warnPt, [28.954, 77.6665], [28.956, 77.705], endPt],
+          distance_m: 9800,
+          duration_sec: 1080,
+          estimated_delay_sec: 660,
+          effective_duration_sec: 1740,
+          is_osrm: false,
+          crossings_encountered: [
+            {
+              crossing_id: 'LC-MRT-03',
+              name: 'Baghpat Road Crossing (LC-30)',
+              latitude: 28.954,
+              longitude: 77.6665,
+              predicted_status: 'Expected Closure (Predicted)',
+              verified_status: 'Verified Closed',
+              eta_seconds: 180,
+              risk_level: 'high',
+              reason: '12017 Dehradun Shatabdi crossing window overlaps ambulance ETA (~11m delay).',
+            },
+          ],
+        },
+        recommended_route: {
+          geometry: [startPt, [28.956, 77.658], bypassPt1, bypassPt2, endPt],
+          distance_m: 11200,
+          duration_sec: 1200,
+          estimated_delay_sec: 0,
+          effective_duration_sec: 1200,
+          is_osrm: false,
+          crossings_encountered: [],
+        },
+        reroute_recommended: true,
+        recommendation_reason:
+          'Baghpat Road Crossing (LC-30) CLOSED — Safe bypass via Delhi Road Flyover saves 9 mins.',
+        alerts: [
+          {
+            severity: 'critical',
+            label: 'VERIFIED',
+            crossing_id: 'LC-MRT-03',
+            title: 'LC-30 CLOSED — Rerouted via Flyover',
+            message: 'RailClear switched to the safe overpass bypass saving ~9 mins.',
+          },
+        ],
+        advisory_notice: 'ADVISORY ONLY: Follow railway signals and barriers.',
+      };
+    });
+
+    // Step 1 (t=2s): Ambulance moves toward LC-MRT-03 along direct route
+    trapTimersRef.current.push(
+      window.setTimeout(() => {
+        setAmbPos(warnPt);
+        setGpsUpdatedAt(new Date());
+      }, 2000)
+    );
+
+    // Step 2 (t=4.5s): Crossing gate flips to CLOSED (Red) & UI flashes TRAPPED / REROUTED
+    trapTimersRef.current.push(
+      window.setTimeout(() => {
+        setTrapPhase('rerouted');
+        setCrossingAlertOverride({
+          crossingId: 'LC-MRT-03',
+          state: 'closed',
+        });
+        setToast('LC-30 CLOSED — Ambulance automatically rerouted via Delhi Road Flyover (Saves 9 mins)!');
+      }, 4500)
+    );
+
+    // Step 3 (t=7.5s): Ambulance smoothly moves onto RailClear Safe Bypass Route
+    trapTimersRef.current.push(
+      window.setTimeout(() => {
+        setAmbPos([28.956, 77.658]);
+        setGpsUpdatedAt(new Date());
+      }, 7500)
+    );
+
+    // Step 4 (t=10.5s): Crossing the Delhi Road Flyover safely above tracks
+    trapTimersRef.current.push(
+      window.setTimeout(() => {
+        setAmbPos(bypassPt1);
+        setGpsUpdatedAt(new Date());
+      }, 10500)
+    );
+
+    // Step 5 (t=13s): Continuing along clear corridor
+    trapTimersRef.current.push(
+      window.setTimeout(() => {
+        setAmbPos(bypassPt2);
+        setGpsUpdatedAt(new Date());
+      }, 13000)
+    );
+
+    // Step 6 (t=15s): Complete demo sequence at hospital corridor
+    trapTimersRef.current.push(
+      window.setTimeout(() => {
+        setTrapPhase('done');
+        setAmbPos(endPt);
+        setGpsUpdatedAt(new Date());
+        setToast('Safe Route complete — Bypassed closed LC-30 and saved 9 mins.');
+      }, 15000)
+    );
+  };
+
   const handleToggleLiveGps = () => {
     if (!navigator.geolocation) {
       setToast('Geolocation is not supported by your browser.');
@@ -404,19 +602,63 @@ export default function App() {
     );
   };
 
+  const handlePlannerSelectStart = async (place: RoutePlace) => {
+    setIsLiveGpsTracking(false);
+    setAmbPos([place.lat, place.lng]);
+    setStartLabelOverride(place.name);
+    setGpsSource('Simulated GPS');
+    setGpsUpdatedAt(new Date());
+    await updateAmbulanceLocation({ ambulance_id: activeAmbulanceId, latitude: place.lat, longitude: place.lng });
+    await handleCalculateRoute(place.lat, place.lng, activeAmbulanceId);
+  };
+
+  const handlePlannerSelectDest = async (place: RoutePlace) => {
+    const nextDest = { name: place.name, lat: place.lat, lng: place.lng };
+    setCustomDest(nextDest);
+    setDestLabelOverride(place.name);
+    await handleCalculateRoute(ambPos[0], ambPos[1], activeAmbulanceId, nextDest);
+  };
+
+  const handleSwapLocations = async () => {
+    setIsLiveGpsTracking(false);
+    const newStart: [number, number] = [destination.lat, destination.lng];
+    const newDest = { name: startLabelOverride || `${ambPos[0].toFixed(4)}, ${ambPos[1].toFixed(4)}`, lat: ambPos[0], lng: ambPos[1] };
+    setAmbPos(newStart);
+    setCustomDest(newDest);
+    setStartLabelOverride(destination.name);
+    setDestLabelOverride(newDest.name);
+    setGpsUpdatedAt(new Date());
+    await updateAmbulanceLocation({ ambulance_id: activeAmbulanceId, latitude: newStart[0], longitude: newStart[1] });
+    await handleCalculateRoute(newStart[0], newStart[1], activeAmbulanceId, newDest);
+  };
+
   const handleMapClick = async (lat: number, lng: number) => {
-    if (mapClickMode === 'ambulance') {
+    if (mapClickMode === 'new_crossing') {
+      setNewCrossingLat(String(lat));
+      setNewCrossingLng(String(lng));
+      setMapClickMode('none');
+      return;
+    }
+
+    if (mapClickMode === 'ambulance' || (activeTab === 'map' && plannerActiveField === 'start')) {
       setIsLiveGpsTracking(false);
       setAmbPos([lat, lng]);
       setGpsSource('Simulated GPS');
       setGpsUpdatedAt(new Date());
       setMapClickMode('none');
+      const place = await reverseGeocode(lat, lng);
+      setStartLabelOverride(place.name);
       await updateAmbulanceLocation({ ambulance_id: activeAmbulanceId, latitude: lat, longitude: lng });
       await handleCalculateRoute(lat, lng, activeAmbulanceId);
-    } else if (mapClickMode === 'new_crossing') {
-      setNewCrossingLat(String(lat));
-      setNewCrossingLng(String(lng));
-      setMapClickMode('none');
+      return;
+    }
+
+    if (activeTab === 'map' && plannerActiveField === 'dest') {
+      const place = await reverseGeocode(lat, lng);
+      const nextDest = { name: place.name, lat, lng };
+      setCustomDest(nextDest);
+      setDestLabelOverride(place.name);
+      await handleCalculateRoute(ambPos[0], ambPos[1], activeAmbulanceId, nextDest);
     }
   };
 
@@ -524,64 +766,125 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-950 text-slate-100">
-      {/* Top Header */}
-      <header className="border-b border-slate-800 bg-slate-900/90 backdrop-blur px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+    <div className="min-h-screen flex flex-col bg-[#070B16] text-[#F8FAFC]">
+      {/* Command Centre Navigation Bar */}
+      <header className="sticky top-0 z-[1100] border-b border-[#1E293B] bg-[#0B1220]/95 backdrop-blur-md px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        {/* Left: Brand Logo */}
         <button
           onClick={() => setViewMode('landing')}
-          className="flex items-center gap-3 text-left group cursor-pointer focus:outline-none"
+          className="flex items-center gap-2.5 text-left group cursor-pointer focus:outline-none"
           title="Back to RailClear Home"
         >
-          <div className="h-9 w-9 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center font-bold text-white">
-            RC
+          <div className="h-9 w-9 rounded-lg bg-[#101A2C] border border-[#1E293B] flex items-center justify-center shadow-[0_0_16px_rgba(0,214,160,0.15)]">
+            <svg viewBox="0 0 28 28" className="w-5 h-5" fill="none" aria-hidden="true">
+              <path d="M5 22L10 6H18L23 22" stroke="#00D6A0" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+              <path d="M8 15H20M6.5 19H21.5M9.5 11H18.5" stroke="#94A3B8" strokeWidth="1.8" strokeLinecap="round" />
+              <circle cx="14" cy="4" r="1.5" fill="#299CFF" />
+            </svg>
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-lg font-bold tracking-tight group-hover:text-slate-300 transition">RAILCLEAR</h1>
-              <span className="text-xs px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">
-                Meerut MVP
-              </span>
+            <div className="text-sm font-bold tracking-[0.08em] text-[#F8FAFC] leading-none group-hover:text-[#00D6A0] transition">
+              RAILCLEAR
             </div>
-            <p className="text-xs text-slate-400">
-              Intelligent Railway Crossing Monitoring &amp; Emergency Ambulance Navigation
-            </p>
+            <div className="text-[9px] font-semibold tracking-[0.18em] text-[#94A3B8] mt-1">
+              EMERGENCY INTELLIGENCE
+            </div>
           </div>
         </button>
 
-        {/* Role Navigation */}
-        <nav className="flex items-center gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800">
+        {/* Centre Navigation */}
+        <nav className="flex flex-wrap items-center gap-1 bg-[#070B16]/80 p-1 rounded-lg border border-[#1E293B]">
           {(
             [
-              ['ambulance', 'Ambulance Navigation', Navigation],
-              ['map', 'Full Map', MapIcon],
-              ['coordinator', 'Coordinator Monitor', Activity],
-              ['admin', 'Admin & Demo Controls', ShieldAlert],
+              ['overview', 'Overview', 'ambulance', Activity],
+              ['map', 'Live Map', 'map', MapIcon],
+              ['crossings', 'Crossings', 'admin', MapPin],
+              ['trains', 'Train Monitoring', 'coordinator', Train],
+              ['routing', 'Route Intelligence', 'ambulance', Route],
+              ['analytics', 'Analytics', 'coordinator', BarChart3],
             ] as const
-          ).map(([id, label, Icon]) => (
-            <button
-              key={id}
-              onClick={() => setActiveTab(id)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition ${
-                activeTab === id ? 'bg-sky-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              {label}
-            </button>
-          ))}
+          ).map(([secId, label, tab, Icon]) => {
+            const active = navSection === secId;
+            return (
+              <button
+                key={secId}
+                onClick={() => {
+                  setNavSection(secId);
+                  setActiveTab(tab);
+                }}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-medium transition cursor-pointer ${
+                  active
+                    ? 'bg-[#101A2C] text-[#00D6A0] border border-[#00D6A0]/35'
+                    : 'text-[#94A3B8] hover:text-[#F8FAFC] border border-transparent'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                {label}
+              </button>
+            );
+          })}
         </nav>
 
-        <div className="flex items-center gap-2 text-xs">
+        {/* Right: Live Indicator, Notifications, Profile */}
+        <div className="flex items-center gap-2 text-xs relative">
           <span
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border ${
+            className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-medium ${
               wsConnected
-                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                : 'bg-slate-800 text-slate-400 border-slate-700'
+                ? 'bg-[#00D6A0]/10 text-[#00D6A0] border-[#00D6A0]/30'
+                : 'bg-[#FF4057]/10 text-[#FF4057] border-[#FF4057]/30'
             }`}
           >
-            <Radio className="w-3 h-3" />
-            {wsConnected ? 'Live WS Connected' : 'WS Reconnecting'}
+            <span className={`w-1.5 h-1.5 rounded-full ${wsConnected ? 'bg-[#00D6A0] animate-pulse' : 'bg-[#FF4057]'}`} />
+            {wsConnected ? 'Live System' : 'Reconnecting'}
           </span>
+
+          <button
+            onClick={() => setShowNotifMenu((v) => !v)}
+            className="relative p-2 rounded-lg bg-[#101A2C] border border-[#1E293B] text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+            title="Notifications & Alarms"
+          >
+            <Bell className="w-4 h-4" />
+            {(alarms.length > 0 || activeAlarmBanner) && (
+              <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#FF4057] text-white text-[9px] font-bold flex items-center justify-center">
+                {activeAlarmBanner ? alarms.length + 1 : Math.min(9, alarms.length)}
+              </span>
+            )}
+          </button>
+
+          {showNotifMenu && (
+            <div className="absolute right-0 top-11 w-72 rounded-xl bg-[#0B1220] border border-[#1E293B] shadow-2xl p-3 z-[1200] space-y-2">
+              <div className="flex items-center justify-between text-xs font-semibold text-[#F8FAFC]">
+                <span>System Alerts</span>
+                <button onClick={() => setShowNotifMenu(false)} className="text-[#94A3B8] hover:text-white cursor-pointer">
+                  Close
+                </button>
+              </div>
+              {liveFeed.length === 0 && alarms.length === 0 ? (
+                <div className="text-[11px] text-[#94A3B8] py-2">No active notifications.</div>
+              ) : (
+                <div className="max-h-48 overflow-y-auto space-y-1.5 text-[11px]">
+                  {alarms.slice(0, 3).map((al) => (
+                    <div key={al.id} className="p-2 rounded-lg bg-[#101A2C] border border-[#FF4057]/35 text-[#F8FAFC]">
+                      <div className="font-semibold text-[#FF4057]">{al.callsign} • Emergency Alarm</div>
+                      <div className="text-[#94A3B8] mt-0.5">{al.message}</div>
+                    </div>
+                  ))}
+                  {liveFeed.slice(0, 3).map((line, i) => (
+                    <div key={i} className="p-2 rounded-lg bg-[#101A2C] border border-[#1E293B] text-[#94A3B8]">
+                      {line}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="hidden md:flex items-center gap-2 pl-2 pr-3 py-1 rounded-full bg-[#101A2C] border border-[#1E293B]">
+            <span className="w-6 h-6 rounded-full bg-[#299CFF]/20 border border-[#299CFF]/40 flex items-center justify-center">
+              <User className="w-3.5 h-3.5 text-[#299CFF]" />
+            </span>
+            <span className="text-[11px] font-medium text-[#F8FAFC]">Dispatcher</span>
+          </div>
         </div>
       </header>
 
@@ -605,9 +908,9 @@ export default function App() {
       )}
 
       {/* Safety Advisory Banner */}
-      <div className="bg-amber-950/50 border-b border-amber-500/30 px-4 py-1.5 text-xs text-amber-200 flex items-center justify-between gap-2">
+      <div className="bg-[#16130C] border-b border-[#6B4E16] px-4 py-1.5 text-xs text-[#FFB020] flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          <AlertTriangle className="w-3.5 h-3.5 text-[#FFB020] shrink-0" />
           <span>
             <strong>ADVISORY ONLY:</strong> RailClear distinguishes <em>Predicted</em> train windows from{' '}
             <em>Verified</em> gate states. Railway signals, barriers, and authorized railway instructions always take
@@ -617,7 +920,7 @@ export default function App() {
         {toast && (
           <button
             onClick={() => setToast(null)}
-            className="bg-slate-900/80 border border-slate-700 px-2 py-0.5 rounded text-slate-200 shrink-0"
+            className="bg-[#101A2C] border border-[#1E293B] px-2 py-0.5 rounded text-[#F8FAFC] shrink-0 cursor-pointer"
           >
             {toast} ×
           </button>
@@ -626,20 +929,197 @@ export default function App() {
 
       {/* Main Workspace */}
       <main className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 p-4">
-        {/* Role-Specific Content Pages (separate from dedicated Full Map page) */}
+        {/* Emergency Response Command Centre Header & 4 KPI Cards (Overview & Route Intelligence) */}
+        {activeTab === 'ambulance' && (
+          <div className="lg:col-span-12 space-y-4">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
+              <div>
+                <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#F8FAFC]">
+                  Emergency Response Command Centre
+                </h1>
+                <p className="text-sm text-[#94A3B8] mt-1">
+                  Real-time railway crossing intelligence and ambulance route optimization.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#101A2C] border border-[#1E293B] text-[#F8FAFC]">
+                  <MapPin className="w-3.5 h-3.5 text-[#00D6A0]" />
+                  Meerut, Uttar Pradesh
+                </span>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#101A2C] border border-[#1E293B] text-[#94A3B8] font-mono">
+                  <Clock className="w-3.5 h-3.5 text-[#299CFF]" />
+                  {new Date().toLocaleDateString()} • {new Date().toLocaleTimeString()}
+                </span>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#101A2C] border border-[#1E293B] text-[#94A3B8]">
+                  Synced {lastSyncAt.toLocaleTimeString()}
+                </span>
+              </div>
+            </div>
+
+            {/* Four Premium Statistic Cards */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="rc-glass rounded-xl p-4 hover:border-[#299CFF]/50 transition">
+                <div className="flex items-center justify-between text-[11px] font-semibold tracking-wider text-[#94A3B8] uppercase">
+                  <span>Monitored Crossings</span>
+                  <MapPin className="w-4 h-4 text-[#299CFF]" />
+                </div>
+                <div className="text-3xl font-bold text-[#F8FAFC] mt-2">
+                  {crossings.filter((c) => c.crossing_type === 'level_crossing').length || summary?.active_level_crossings || 7}
+                </div>
+                <div className="text-[11px] text-[#94A3B8] mt-1">Active level crossings</div>
+              </div>
+
+              <div className="rc-glass rounded-xl p-4 hover:border-[#00D6A0]/50 transition">
+                <div className="flex items-center justify-between text-[11px] font-semibold tracking-wider text-[#94A3B8] uppercase">
+                  <span>Open Crossings</span>
+                  <CheckCircle2 className="w-4 h-4 text-[#00D6A0]" />
+                </div>
+                <div className="text-3xl font-bold text-[#00D6A0] mt-2">
+                  {liveLandingMetrics.openCrossings}
+                </div>
+                <div className="text-[11px] text-[#94A3B8] mt-1">Predicted or verified clear</div>
+              </div>
+
+              <div className="rc-glass rounded-xl p-4 hover:border-[#FF4057]/50 transition">
+                <div className="flex items-center justify-between text-[11px] font-semibold tracking-wider text-[#94A3B8] uppercase">
+                  <span>Blocked Crossings</span>
+                  <AlertTriangle className="w-4 h-4 text-[#FF4057]" />
+                </div>
+                <div className="text-3xl font-bold text-[#FF4057] mt-2">
+                  {trapPhase === 'rerouted' ? Math.max(1, liveLandingMetrics.closedCrossings) : liveLandingMetrics.closedCrossings}
+                </div>
+                <div className="text-[11px] text-[#94A3B8] mt-1">Closed or expected closure</div>
+              </div>
+
+              <div className="rc-glass rounded-xl p-4 hover:border-[#FFB020]/50 transition">
+                <div className="flex items-center justify-between text-[11px] font-semibold tracking-wider text-[#94A3B8] uppercase">
+                  <span>Active Ambulances</span>
+                  <Siren className="w-4 h-4 text-[#FFB020]" />
+                </div>
+                <div className="text-3xl font-bold text-[#F8FAFC] mt-2">
+                  {ambulances.length || 3}
+                </div>
+                <div className="text-[11px] text-[#00D6A0] mt-1">Live corridor tracking</div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Live Crossing-on-Route Alert Banner (prominently shown above controls & map on Ambulance view) */}
+        {activeTab === 'ambulance' && (() => {
+          const riskCrossing = routeResult?.primary_route.crossings_encountered.find(
+            (c) =>
+              c.verified_status === 'Verified Closed' ||
+              c.predicted_status === 'Expected Closure (Predicted)' ||
+              c.predicted_status === 'Train Approaching (Predicted)'
+          );
+          const savedMins = routeResult?.recommended_route
+            ? Math.max(
+                1,
+                Math.round(
+                  (routeResult.primary_route.effective_duration_sec -
+                    routeResult.recommended_route.effective_duration_sec) /
+                    60
+                )
+              )
+            : 9;
+          const mm = String(Math.floor(trapCountdownSec / 60)).padStart(2, '0');
+          const ss = String(trapCountdownSec % 60).padStart(2, '0');
+
+          if (trapPhase === 'rerouted' || trapPhase === 'done' || (riskCrossing && routeResult?.reroute_recommended)) {
+            const name =
+              trapPhase !== 'idle'
+                ? 'Baghpat Road Crossing (LC-30)'
+                : riskCrossing?.name || 'Level Crossing';
+            return (
+              <div
+                className={`lg:col-span-12 rounded-lg border border-[#5F1D2B] border-l-4 border-l-[#FF4057] bg-[#101A2C] px-4 py-3 flex flex-wrap items-center justify-between gap-3 ${
+                  trapPhase === 'rerouted' ? 'animate-pulse' : ''
+                }`}
+              >
+                <div className="flex items-center gap-3">
+                  <AlertTriangle className="w-5 h-5 text-[#FF4057] shrink-0" />
+                  <div>
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-[#FF7A8A]">
+                      TRAPPED / REROUTED
+                    </div>
+                    <div className="text-sm font-semibold text-[#F8FAFC]">
+                      {name} CLOSED — Ambulance automatically rerouted (Saves {savedMins} mins)
+                    </div>
+                  </div>
+                </div>
+                <span className="px-3 py-1 rounded-md bg-[#299CFF] text-white text-xs font-bold">
+                  Saves {savedMins} mins
+                </span>
+              </div>
+            );
+          }
+
+          if (trapPhase === 'warning' || (riskCrossing && riskCrossing.predicted_status === 'Train Approaching (Predicted)')) {
+            const name =
+              trapPhase === 'warning'
+                ? 'Baghpat Road Crossing (LC-30)'
+                : riskCrossing?.name || 'Level Crossing';
+            return (
+              <div className="lg:col-span-12 rounded-lg border border-[#6B4E16] border-l-4 border-l-[#FFB020] bg-[#16130C] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <Clock className="w-5 h-5 text-[#FFB020] shrink-0" />
+                  <div>
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-[#FFB020]">
+                      WARNING — TRAIN APPROACHING
+                    </div>
+                    <div className="text-sm font-semibold text-[#F8FAFC]">
+                      Train Approaching {name} — Gate closes in {trapPhase === 'warning' ? `${mm}:${ss}` : '02:15'}
+                    </div>
+                  </div>
+                </div>
+                <span className="px-3 py-1 rounded-md bg-[#6B4E16] text-[#FFB020] text-xs font-mono font-bold">
+                  {trapPhase === 'warning' ? `${mm}:${ss}` : '02:15'}
+                </span>
+              </div>
+            );
+          }
+
+          return (
+            <div className="lg:col-span-12 rounded-lg border border-[#0B3A33] border-l-4 border-l-[#00D6A0] bg-[#101A2C] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <CheckCircle2 className="w-5 h-5 text-[#00D6A0] shrink-0" />
+                <div>
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#00D6A0]">
+                    CLEAR
+                  </div>
+                  <div className="text-sm font-semibold text-[#F8FAFC]">
+                    0 Blocked Crossings on Route — Direct Path Clear
+                  </div>
+                </div>
+              </div>
+              <span className="px-3 py-1 rounded-md bg-[#0B3A33]/40 border border-[#00D6A0]/50 text-[#00D6A0] text-xs font-semibold">
+                Direct Path Clear
+              </span>
+            </div>
+          );
+        })()}
+
+        {/* Role-Specific Content Pages (split-screen with map on Ambulance view, full centered on Coordinator/Admin) */}
         {activeTab !== 'map' && (
-        <section className="lg:col-span-12 max-w-5xl mx-auto w-full flex flex-col gap-4">
+        <section
+          className={
+            activeTab === 'ambulance'
+              ? 'lg:col-span-5 flex flex-col gap-4 lg:max-h-[calc(100vh-205px)] lg:overflow-y-auto pr-1'
+              : 'lg:col-span-12 max-w-5xl mx-auto w-full flex flex-col gap-4'
+          }
+        >
           {activeTab === 'ambulance' && (
             <>
               {/* Ambulance GPS & Destination Card */}
-              <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+              <div className="bg-[#101A2C] border border-[#1E293B] rounded-xl p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Navigation className="w-4 h-4 text-red-400" />
                     <select
                       value={activeAmbulanceId}
                       onChange={(e) => handleSelectAmbulance(e.target.value)}
-                      className="bg-slate-950 border border-slate-700 rounded-md px-2 py-1 text-xs font-semibold text-slate-100"
+                      className="bg-[#0B1220] border border-[#1E293B] focus:border-[#F8FAFC] outline-none rounded-md px-2 py-1 text-xs font-semibold text-[#F8FAFC]"
                     >
                       {ambulances.length === 0 ? (
                         <option value="AMB-MRT-01">108-MEERUT-01</option>
@@ -667,12 +1147,12 @@ export default function App() {
                 </div>
 
                 {gpsError && (
-                  <div className="text-xs bg-red-950/40 border border-red-500/40 text-red-200 rounded-lg px-2.5 py-1.5">
+                  <div className="text-xs bg-[#101A2C] border border-[#5F1D2B] text-[#FF7A8A] rounded-lg px-2.5 py-1.5">
                     {gpsError}
                   </div>
                 )}
 
-                <div className="text-xs text-slate-400 flex flex-wrap items-center gap-2">
+                <div className="text-xs text-[#94A3B8] flex flex-wrap items-center gap-2">
                   <span>
                     Coords: {ambPos[0]}, {ambPos[1]}
                   </span>
@@ -680,7 +1160,7 @@ export default function App() {
                     onClick={handleToggleLiveGps}
                     className={`px-2.5 py-1 rounded border font-semibold flex items-center gap-1 ${
                       isLiveGpsTracking
-                        ? 'bg-emerald-600 text-white border-emerald-400 shadow shadow-emerald-900/40'
+                        ? 'bg-emerald-600 text-white border-emerald-400 '
                         : 'bg-sky-600/20 hover:bg-sky-600/30 text-sky-200 border-sky-500/40'
                     }`}
                   >
@@ -689,7 +1169,7 @@ export default function App() {
                   </button>
                   <button
                     onClick={handleUseBrowserGps}
-                    className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700"
+                    className="px-2 py-1 rounded bg-[#101A2C] hover:bg-[#1E293B] text-[#F8FAFC] border border-[#1E293B]"
                   >
                     One-Time GPS
                   </button>
@@ -700,8 +1180,8 @@ export default function App() {
                     }}
                     className={`px-2 py-1 rounded border ${
                       mapClickMode === 'ambulance'
-                        ? 'bg-sky-600 text-white border-sky-400'
-                        : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                        ? 'bg-[#299CFF] text-white border-[#299CFF]'
+                        : 'bg-[#101A2C] hover:bg-[#1E293B] text-[#F8FAFC] border-[#1E293B]'
                     }`}
                   >
                     {mapClickMode === 'ambulance' ? 'Click Map Now...' : 'Move on Map'}
@@ -709,11 +1189,11 @@ export default function App() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-slate-300">Destination Hospital</label>
+                  <label className="text-xs font-medium text-[#D4D4D8]">Destination Hospital</label>
                   <select
                     value={selectedHospitalIdx}
                     onChange={(e) => setSelectedHospitalIdx(Number(e.target.value))}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100"
+                    className="w-full bg-[#0B1220] border border-[#1E293B] focus:border-[#F8FAFC] outline-none rounded-lg px-3 py-2 text-sm text-[#F8FAFC]"
                   >
                     {MEERUT_HOSPITALS.map((h, i) => (
                       <option key={h.name} value={i}>
@@ -723,45 +1203,118 @@ export default function App() {
                   </select>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <button
                     onClick={() => handleCalculateRoute(ambPos[0], ambPos[1], activeAmbulanceId)}
                     disabled={routingLoading}
-                    className="py-2.5 px-3 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 font-semibold text-xs flex items-center justify-center gap-1.5"
+                    className="py-2.5 px-3 rounded-md bg-[#299CFF] hover:bg-[#1D84E8] disabled:opacity-50 font-semibold text-xs text-white flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${routingLoading ? 'animate-spin' : ''}`} />
-                    {routingLoading ? 'Calculating...' : 'Recalculate Route'}
+                    {routingLoading ? 'Calculating...' : 'Recalculate'}
                   </button>
                   <button
                     onClick={() => setIsSimulatingDrive((v) => !v)}
                     disabled={!routeResult}
-                    className={`py-2.5 px-3 rounded-lg font-semibold text-xs flex items-center justify-center gap-1.5 border ${
+                    className={`py-2.5 px-3 rounded-md font-semibold text-xs flex items-center justify-center gap-1.5 border cursor-pointer ${
                       isSimulatingDrive
-                        ? 'bg-red-600/20 text-red-300 border-red-500/40'
-                        : 'bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border-emerald-500/40'
+                        ? 'bg-[#FF4057]/20 text-[#FF7A8A] border-[#5F1D2B]'
+                        : 'bg-[#00D6A0]/15 hover:bg-[#00D6A0]/25 text-[#00D6A0] border-[#0B3A33]'
                     }`}
                   >
                     {isSimulatingDrive ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                     {isSimulatingDrive ? 'Stop Drive' : 'Simulate Drive'}
                   </button>
+                  <button
+                    onClick={handleSimulateCrossingTrap}
+                    className="py-2.5 px-3 rounded-md font-semibold text-xs flex items-center justify-center gap-1.5 bg-[#FF4057] hover:bg-[#E03248] text-white cursor-pointer"
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                    {trapPhase === 'warning' || trapPhase === 'rerouted' ? 'Trap Active...' : 'Simulate Crossing Trap'}
+                  </button>
                 </div>
+
+                {/* "Trapped vs. RailClear" Side-by-Side Route Comparison Cards */}
+                {(() => {
+                  const hasBlocked = Boolean(
+                    routeResult?.reroute_recommended || trapPhase === 'rerouted' || trapPhase === 'done'
+                  );
+                  const primaryDist = routeResult ? (routeResult.primary_route.distance_m / 1000).toFixed(1) : '9.8';
+                  const primaryDriveMins = routeResult ? Math.round(routeResult.primary_route.duration_sec / 60) : 18;
+                  const delayMins =
+                    routeResult && routeResult.primary_route.estimated_delay_sec > 0
+                      ? Math.round(routeResult.primary_route.estimated_delay_sec / 60)
+                      : 11;
+                  const safeDist = routeResult?.recommended_route
+                    ? (routeResult.recommended_route.distance_m / 1000).toFixed(1)
+                    : primaryDist;
+                  const safeMins = routeResult?.recommended_route
+                    ? Math.round(routeResult.recommended_route.effective_duration_sec / 60)
+                    : primaryDriveMins;
+                  const savedMins = Math.max(1, primaryDriveMins + delayMins - safeMins);
+
+                  return (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                      {/* Card 1: Standard Shortest Route (Red Accent) */}
+                      <div className="rounded-lg bg-[#0B1220] border border-[#5F1D2B] border-l-4 border-l-[#FF4057] p-3 space-y-1.5">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-[#FF7A8A]">
+                          Standard Shortest Route
+                        </div>
+                        <div className="flex items-baseline justify-between">
+                          <span className="text-lg font-bold text-[#F8FAFC]">
+                            {hasBlocked ? `${primaryDriveMins + delayMins} min` : `${primaryDriveMins} min`}
+                          </span>
+                          <span className="text-xs text-[#94A3B8]">{primaryDist} km</span>
+                        </div>
+                        <div className="inline-flex items-center px-2 py-0.5 rounded bg-[#FF4057]/20 border border-[#5F1D2B] text-[10px] font-semibold text-[#FF7A8A]">
+                          {hasBlocked
+                            ? `+${delayMins} min Railway Gate Delay (Blocked)`
+                            : 'Direct via Level Crossing'}
+                        </div>
+                      </div>
+
+                      {/* Card 2: RailClear Safe Route (Green/Blue Accent, Active) */}
+                      <div className="rounded-lg bg-[#0B1220] border border-[#299CFF] border-l-4 border-l-[#00D6A0] p-3 space-y-1.5">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#00D6A0]">
+                            RailClear Safe Route
+                          </span>
+                          <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-[#299CFF] text-white">
+                            Active
+                          </span>
+                        </div>
+                        <div className="flex items-baseline justify-between">
+                          <span className="text-lg font-bold text-[#F8FAFC]">{safeMins} min</span>
+                          <span className="text-xs text-[#94A3B8]">{safeDist} km</span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] font-semibold text-[#00D6A0]">0 Blocked Crossings</span>
+                          {hasBlocked && (
+                            <span className="px-2 py-0.5 rounded bg-[#00D6A0] text-[#052E16] text-[10px] font-bold">
+                              Saves {savedMins} mins
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Driver Emergency Alarm Card */}
-              <div className="bg-red-950/30 border border-red-500/40 rounded-xl p-4 space-y-2.5">
+              <div className="bg-[#101A2C] border border-[#5F1D2B] border-l-4 border-l-[#FF4057] rounded-lg p-4 space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-red-200 flex items-center gap-2">
-                    <Siren className="w-4 h-4 text-red-400" />
+                  <h2 className="text-sm font-semibold text-[#F8FAFC] flex items-center gap-2">
+                    <Siren className="w-4 h-4 text-[#FF4057]" />
                     Driver Emergency Alarm
                   </h2>
-                  <span className="text-[11px] px-2 py-0.5 rounded bg-red-500/20 text-red-200 border border-red-500/30">
+                  <span className="text-[11px] px-2 py-0.5 rounded bg-[#0B1220] text-[#FF7A8A] border border-[#5F1D2B]">
                     Alerts Coordinator &amp; Map
                   </span>
                 </div>
                 <select
                   value={alarmType}
                   onChange={(e) => setAlarmType(e.target.value)}
-                  className="w-full bg-slate-950 border border-red-500/30 rounded-lg px-3 py-1.5 text-xs text-slate-100"
+                  className="w-full bg-[#0B1220] border border-[#1E293B] focus:border-[#F8FAFC] outline-none rounded-md px-3 py-1.5 text-xs text-[#F8FAFC]"
                 >
                   <option value="CRITICAL_CROSSING_DELAY">Critical — Crossing Blocked / Gate Delay</option>
                   <option value="SOS_MEDICAL_EMERGENCY">SOS — Critical Patient Emergency</option>
@@ -772,12 +1325,12 @@ export default function App() {
                   value={alarmNote}
                   onChange={(e) => setAlarmNote(e.target.value)}
                   placeholder="Optional message for emergency coordinator..."
-                  className="w-full bg-slate-950 border border-red-500/30 rounded-lg px-3 py-1.5 text-xs text-slate-100"
+                  className="w-full bg-[#0B1220] border border-[#1E293B] focus:border-[#F8FAFC] outline-none rounded-md px-3 py-1.5 text-xs text-[#F8FAFC] placeholder-[#94A3B8]"
                 />
                 <button
                   onClick={handleSendEmergencyAlarm}
                   disabled={alarmSending}
-                  className="w-full py-2.5 rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white font-bold text-xs tracking-wide flex items-center justify-center gap-2 shadow-lg shadow-red-900/30"
+                  className="w-full py-2.5 rounded-md bg-[#FF4057] hover:bg-[#E03248] disabled:opacity-50 text-white font-bold text-xs tracking-wide flex items-center justify-center gap-2 cursor-pointer transition-colors"
                 >
                   <BellRing className="w-4 h-4" />
                   {alarmSending ? 'SENDING EMERGENCY ALARM...' : 'SEND EMERGENCY ALARM'}
@@ -786,7 +1339,7 @@ export default function App() {
 
               {/* Route Recommendation & Alerts */}
               {routeResult && (
-                <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+                <div className="bg-[#101A2C] border border-[#1E293B] rounded-xl p-4 space-y-3">
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-semibold">Route &amp; Rerouting Evaluation</h3>
                     <span
@@ -800,17 +1353,17 @@ export default function App() {
                     </span>
                   </div>
 
-                  <p className="text-xs text-slate-200 bg-slate-950 border border-slate-800 rounded-lg p-2.5">
+                  <p className="text-xs text-[#F8FAFC] bg-[#0B1220] border border-[#1E293B] rounded-lg p-2.5">
                     {routeResult.recommendation_reason}
                   </p>
 
                   <div className="grid grid-cols-2 gap-2 text-xs">
-                    <div className="bg-slate-950 border border-slate-800 rounded-lg p-2.5">
-                      <div className="text-slate-400">Primary Route</div>
+                    <div className="bg-[#0B1220] border border-[#1E293B] rounded-lg p-2.5">
+                      <div className="text-[#94A3B8]">Primary Route</div>
                       <div className="text-base font-bold mt-0.5">
                         {Math.round(routeResult.primary_route.effective_duration_sec / 60)} min
                       </div>
-                      <div className="text-slate-400">
+                      <div className="text-[#94A3B8]">
                         {(routeResult.primary_route.distance_m / 1000).toFixed(1)} km •{' '}
                         {routeResult.primary_route.estimated_delay_sec > 0
                           ? `+${Math.round(routeResult.primary_route.estimated_delay_sec / 60)}m delay`
@@ -834,15 +1387,15 @@ export default function App() {
                   {/* Alerts */}
                   {routeResult.alerts.length > 0 && (
                     <div className="space-y-2">
-                      <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Active Alerts</div>
+                      <div className="text-xs font-semibold text-[#94A3B8] uppercase tracking-wider">Active Alerts</div>
                       {routeResult.alerts.map((a, idx) => (
                         <div
                           key={idx}
                           className={`p-2.5 rounded-lg border text-xs ${
                             a.severity === 'critical'
-                              ? 'bg-red-950/40 border-red-500/40 text-red-200'
+                              ? 'bg-[#101A2C] border-[#5F1D2B] text-[#FF7A8A]'
                               : a.severity === 'warning'
-                              ? 'bg-purple-950/40 border-purple-500/40 text-purple-200'
+                              ? 'bg-[#18181B] border-[#3F3F46] text-[#D4D4D8]'
                               : 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
                           }`}
                         >
@@ -855,17 +1408,17 @@ export default function App() {
 
                   {/* Crossings along primary route */}
                   <div className="space-y-2">
-                    <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
+                    <div className="text-xs font-semibold text-[#94A3B8] uppercase tracking-wider">
                       Crossings on Primary Route ({routeResult.primary_route.crossings_encountered.length})
                     </div>
                     {routeResult.primary_route.crossings_encountered.length === 0 ? (
-                      <div className="text-xs text-slate-400">No active level crossings intersected on this route.</div>
+                      <div className="text-xs text-[#94A3B8]">No active level crossings intersected on this route.</div>
                     ) : (
                       routeResult.primary_route.crossings_encountered.map((c) => (
-                        <div key={c.crossing_id} className="bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs">
+                        <div key={c.crossing_id} className="bg-[#0B1220] border border-[#1E293B] rounded-lg p-2.5 text-xs">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-semibold text-slate-100">{c.name}</span>
-                            <span className="text-slate-400">ETA {Math.round(c.eta_seconds / 60)}m</span>
+                            <span className="font-semibold text-[#F8FAFC]">{c.name}</span>
+                            <span className="text-[#94A3B8]">ETA {Math.round(c.eta_seconds / 60)}m</span>
                           </div>
                           <div className="flex flex-wrap gap-1.5 mt-1.5">
                             <span className={`px-2 py-0.5 rounded border text-[11px] ${statusBadgeClass(c.predicted_status)}`}>
@@ -875,7 +1428,7 @@ export default function App() {
                               Verified: {c.verified_status}
                             </span>
                           </div>
-                          <p className="text-slate-400 mt-1">{c.reason}</p>
+                          <p className="text-[#94A3B8] mt-1">{c.reason}</p>
                         </div>
                       ))
                     )}
@@ -888,38 +1441,38 @@ export default function App() {
           {activeTab === 'coordinator' && (
             <>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
-                  <div className="text-[11px] text-slate-400">Active Crossings</div>
+                <div className="bg-[#101A2C] border border-[#1E293B] rounded-xl p-3">
+                  <div className="text-[11px] text-[#94A3B8]">Active Crossings</div>
                   <div className="text-lg font-bold mt-0.5">{summary?.active_level_crossings ?? 0}</div>
                 </div>
-                <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
-                  <div className="text-[11px] text-slate-400">At-Risk / Closed</div>
+                <div className="bg-[#101A2C] border border-[#1E293B] rounded-xl p-3">
+                  <div className="text-[11px] text-[#94A3B8]">At-Risk / Closed</div>
                   <div className="text-lg font-bold text-amber-400 mt-0.5">{summary?.at_risk_crossings ?? 0}</div>
                 </div>
-                <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
-                  <div className="text-[11px] text-slate-400">Delay Saved</div>
+                <div className="bg-[#101A2C] border border-[#1E293B] rounded-xl p-3">
+                  <div className="text-[11px] text-[#94A3B8]">Delay Saved</div>
                   <div className="text-lg font-bold text-emerald-400 mt-0.5">
                     {Math.round((summary?.total_time_saved_sec ?? 0) / 60)}m
                   </div>
                 </div>
-                <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
-                  <div className="text-[11px] text-slate-400">Verified Geo</div>
+                <div className="bg-[#101A2C] border border-[#1E293B] rounded-xl p-3">
+                  <div className="text-[11px] text-[#94A3B8]">Verified Geo</div>
                   <div className="text-lg font-bold text-sky-400 mt-0.5">{summary?.verified_crossings_pct ?? 100}%</div>
                 </div>
               </div>
 
               {/* Driver Emergency Alarms */}
-              <div className="bg-slate-900 border border-red-500/30 rounded-xl p-4 space-y-2">
+              <div className="bg-[#101A2C] border border-[#5F1D2B] border-l-4 border-l-[#FF4057] rounded-lg p-4 space-y-2">
                 <h2 className="text-sm font-semibold text-red-200 flex items-center gap-2">
                   <Siren className="w-4 h-4 text-red-400" />
                   Incoming Driver Emergency Alarms ({alarms.length})
                 </h2>
                 {alarms.length === 0 ? (
-                  <p className="text-xs text-slate-400">No emergency alarms sent yet.</p>
+                  <p className="text-xs text-[#94A3B8]">No emergency alarms sent yet.</p>
                 ) : (
                   <div className="space-y-1.5 max-h-40 overflow-y-auto text-xs">
                     {alarms.slice(0, 5).map((al) => (
-                      <div key={al.id} className="bg-red-950/30 border border-red-500/30 rounded-lg p-2">
+                      <div key={al.id} className="bg-[#101A2C] border border-[#5F1D2B] border-l-4 border-l-[#FF4057] rounded-lg p-2">
                         <div className="flex justify-between font-semibold text-red-200">
                           <span>
                             {al.callsign} • {al.alarm_type}
@@ -928,7 +1481,7 @@ export default function App() {
                             {new Date(al.timestamp).toLocaleTimeString()}
                           </span>
                         </div>
-                        <div className="text-slate-200 mt-0.5">{al.message}</div>
+                        <div className="text-[#F8FAFC] mt-0.5">{al.message}</div>
                       </div>
                     ))}
                   </div>
@@ -936,22 +1489,22 @@ export default function App() {
               </div>
 
               {/* Trains, Matching & Live Delay Simulator */}
-              <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2.5">
+              <div className="bg-[#101A2C] border border-[#1E293B] rounded-xl p-4 space-y-2.5">
                 <h2 className="text-sm font-semibold flex items-center gap-2">
                   <Train className="w-4 h-4 text-sky-400" />
                   Tracked Trains &amp; Crossing Matching
                 </h2>
                 {trains.map((t) => (
-                  <div key={t.train_id} className="bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs space-y-1.5">
+                  <div key={t.train_id} className="bg-[#0B1220] border border-[#1E293B] rounded-lg p-2.5 text-xs space-y-1.5">
                     <div className="flex items-center justify-between">
                       <span className="font-semibold">
                         {t.train_number} {t.train_name}
                       </span>
-                      <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300">
+                      <span className="px-2 py-0.5 rounded bg-[#101A2C] text-[#D4D4D8]">
                         Delay: {t.delay_minutes >= 0 ? `+${t.delay_minutes}m` : `${t.delay_minutes}m`}
                       </span>
                     </div>
-                    <div className="text-slate-400">
+                    <div className="text-[#94A3B8]">
                       {t.direction} • Matched to {t.matched_crossings.length} crossings
                     </div>
                     <div className="flex gap-1.5 pt-0.5">
@@ -973,23 +1526,23 @@ export default function App() {
               </div>
 
               {/* Approaching Trains & Predictions */}
-              <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2.5">
+              <div className="bg-[#101A2C] border border-[#1E293B] rounded-xl p-4 space-y-2.5">
                 <h2 className="text-sm font-semibold flex items-center gap-2">
                   <Train className="w-4 h-4 text-amber-400" />
                   Approaching Trains &amp; Predicted Closures
                 </h2>
                 {predictions.map((p) => (
-                  <div key={p.prediction_id} className="bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs">
+                  <div key={p.prediction_id} className="bg-[#0B1220] border border-[#1E293B] rounded-lg p-2.5 text-xs">
                     <div className="flex justify-between font-semibold">
                       <span>
                         {p.train_number} {p.train_name}
                       </span>
-                      <span className={p.is_stale ? 'text-purple-400' : 'text-amber-300'}>
+                      <span className={p.is_stale ? 'text-[#94A3B8]' : 'text-amber-300'}>
                         {p.is_stale ? 'STALE DATA' : `${Math.round(p.confidence * 100)}% conf`}
                       </span>
                     </div>
-                    <div className="text-slate-400 mt-0.5">{p.crossing_name}</div>
-                    <div className="flex items-center gap-1 text-slate-300 mt-1">
+                    <div className="text-[#94A3B8] mt-0.5">{p.crossing_name}</div>
+                    <div className="flex items-center gap-1 text-[#D4D4D8] mt-1">
                       <Clock className="w-3 h-3" />
                       Arrival: {new Date(p.estimated_arrival).toLocaleTimeString()} • Clearance:{' '}
                       {new Date(p.estimated_clearance).toLocaleTimeString()}
@@ -999,32 +1552,32 @@ export default function App() {
               </div>
 
               {/* Route History */}
-              <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2">
+              <div className="bg-[#101A2C] border border-[#1E293B] rounded-xl p-4 space-y-2">
                 <h2 className="text-sm font-semibold">Recent Route Recommendations ({routeHistory.length})</h2>
                 <div className="space-y-1.5 max-h-40 overflow-y-auto text-xs">
                   {routeHistory.slice(0, 6).map((rh) => (
-                    <div key={rh.route_id} className="bg-slate-950 p-2 rounded border border-slate-800">
+                    <div key={rh.route_id} className="bg-[#0B1220] p-2 rounded border border-[#1E293B]">
                       <div className="flex justify-between font-medium">
                         <span>{rh.ambulance_id}</span>
                         <span className="text-emerald-400">
                           {rh.time_saved_sec > 0 ? `Saved ${Math.round(rh.time_saved_sec / 60)}m` : 'Clear'}
                         </span>
                       </div>
-                      <div className="text-slate-400 mt-0.5">{rh.recommendation_reason}</div>
+                      <div className="text-[#94A3B8] mt-0.5">{rh.recommendation_reason}</div>
                     </div>
                   ))}
                 </div>
               </div>
 
               {/* Live WebSocket Event Feed */}
-              <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2">
+              <div className="bg-[#101A2C] border border-[#1E293B] rounded-xl p-4 space-y-2">
                 <h2 className="text-sm font-semibold">Live Event Stream</h2>
                 {liveFeed.length === 0 ? (
-                  <p className="text-xs text-slate-400">Listening for live crossing, GPS, and reroute events...</p>
+                  <p className="text-xs text-[#94A3B8]">Listening for live crossing, GPS, and reroute events...</p>
                 ) : (
-                  <div className="space-y-1 max-h-48 overflow-y-auto text-xs font-mono text-slate-300">
+                  <div className="space-y-1 max-h-48 overflow-y-auto text-xs font-mono text-[#D4D4D8]">
                     {liveFeed.map((item, idx) => (
-                      <div key={idx} className="bg-slate-950 px-2 py-1 rounded border border-slate-800">
+                      <div key={idx} className="bg-[#0B1220] px-2 py-1 rounded border border-[#1E293B]">
                         {item}
                       </div>
                     ))}
@@ -1037,7 +1590,7 @@ export default function App() {
           {activeTab === 'admin' && (
             <>
               {/* Real Data Connectors (OSM + Live Train API) */}
-              <div className="bg-slate-900 border border-sky-500/30 rounded-xl p-4 space-y-3">
+              <div className="bg-[#101A2C] border border-[#1E293B] rounded-lg p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-sky-200">Real Data Connectors</h2>
                   <span
@@ -1050,9 +1603,9 @@ export default function App() {
                     {feedMode}
                   </span>
                 </div>
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-[#94A3B8]">
                   Import real Meerut level crossings from OpenStreetMap Overpass API, or sync authorized live train
-                  data (configure keys in <code className="text-slate-300">backend/.env</code>).
+                  data (configure keys in <code className="text-[#D4D4D8]">backend/.env</code>).
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                   <button
@@ -1073,9 +1626,9 @@ export default function App() {
               </div>
 
               {/* Demo Scenario Controls */}
-              <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+              <div className="bg-[#101A2C] border border-[#1E293B] rounded-xl p-4 space-y-3">
                 <h2 className="text-sm font-semibold">MVP Demo Scenario Controls</h2>
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-[#94A3B8]">
                   Simulate live railway events to test predictions, verified operator overrides, and stale-data safety.
                 </p>
                 <div className="grid grid-cols-2 gap-2 text-xs">
@@ -1093,13 +1646,13 @@ export default function App() {
                   </button>
                   <button
                     onClick={() => handleScenario('stale_data')}
-                    className="py-2 px-3 rounded-lg bg-purple-600/20 hover:bg-purple-600/30 text-purple-200 border border-purple-500/40 font-medium"
+                    className="py-2 px-3 rounded-lg bg-[#101A2C] hover:bg-[#1E293B] text-[#F8FAFC] border border-[#3F3F46] font-medium"
                   >
                     Simulate Stale Feed
                   </button>
                   <button
                     onClick={() => handleScenario('reset')}
-                    className="py-2 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-medium"
+                    className="py-2 px-3 rounded-lg bg-[#101A2C] hover:bg-[#1E293B] text-[#F8FAFC] border border-[#1E293B] font-medium"
                   >
                     Reset Demo State
                   </button>
@@ -1107,7 +1660,7 @@ export default function App() {
               </div>
 
               {/* Register New Crossing */}
-              <form onSubmit={handleCreateCrossing} className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2.5">
+              <form onSubmit={handleCreateCrossing} className="bg-[#101A2C] border border-[#1E293B] rounded-xl p-4 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-semibold flex items-center gap-1.5">
                     <Plus className="w-4 h-4 text-sky-400" />
@@ -1116,7 +1669,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setMapClickMode(mapClickMode === 'new_crossing' ? 'none' : 'new_crossing')}
-                    className="text-xs px-2 py-1 rounded bg-slate-800 border border-slate-700 text-slate-200"
+                    className="text-xs px-2 py-1 rounded bg-[#101A2C] border border-[#1E293B] text-[#F8FAFC]"
                   >
                     {mapClickMode === 'new_crossing' ? 'Click Map...' : 'Pick Coords on Map'}
                   </button>
@@ -1126,7 +1679,7 @@ export default function App() {
                   placeholder="Crossing Name (e.g., Sakoti Level Crossing)"
                   value={newCrossingName}
                   onChange={(e) => setNewCrossingName(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs"
+                  className="w-full bg-[#0B1220] border border-[#1E293B] focus:border-[#F8FAFC] outline-none rounded-lg px-3 py-1.5 text-xs"
                   required
                 />
                 <div className="grid grid-cols-3 gap-2">
@@ -1134,40 +1687,40 @@ export default function App() {
                     type="text"
                     value={newCrossingLat}
                     onChange={(e) => setNewCrossingLat(e.target.value)}
-                    className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs"
+                    className="bg-[#0B1220] border border-[#1E293B] focus:border-[#F8FAFC] outline-none rounded-lg px-2 py-1.5 text-xs"
                     placeholder="Lat"
                   />
                   <input
                     type="text"
                     value={newCrossingLng}
                     onChange={(e) => setNewCrossingLng(e.target.value)}
-                    className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs"
+                    className="bg-[#0B1220] border border-[#1E293B] focus:border-[#F8FAFC] outline-none rounded-lg px-2 py-1.5 text-xs"
                     placeholder="Lng"
                   />
                   <select
                     value={newCrossingType}
                     onChange={(e) => setNewCrossingType(e.target.value)}
-                    className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs"
+                    className="bg-[#0B1220] border border-[#1E293B] focus:border-[#F8FAFC] outline-none rounded-lg px-2 py-1.5 text-xs"
                   >
                     <option value="level_crossing">Level Crossing</option>
                     <option value="overbridge">Overbridge</option>
                     <option value="underpass">Underpass</option>
                   </select>
                 </div>
-                <button type="submit" className="w-full py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold">
+                <button type="submit" className="w-full py-2 rounded-lg bg-[#299CFF] hover:bg-[#1D84E8] text-xs font-semibold">
                   Add Crossing to Database
                 </button>
               </form>
 
               {/* Crossing Verification Inventory */}
-              <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2.5">
+              <div className="bg-[#101A2C] border border-[#1E293B] rounded-xl p-4 space-y-2.5">
                 <h2 className="text-sm font-semibold">Crossing Inventory &amp; Operator Verification</h2>
                 <div className="space-y-2">
                   {crossings.map((c) => (
-                    <div key={c.crossing_id} className="bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs space-y-1.5">
+                    <div key={c.crossing_id} className="bg-[#0B1220] border border-[#1E293B] rounded-lg p-2.5 text-xs space-y-1.5">
                       <div className="flex items-center justify-between">
                         <span className="font-semibold">{c.name}</span>
-                        <span className="text-[11px] text-slate-400">{c.crossing_id}</span>
+                        <span className="text-[11px] text-[#94A3B8]">{c.crossing_id}</span>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
                         <span className={`px-2 py-0.5 rounded border text-[11px] ${statusBadgeClass(c.status?.predicted_status || 'Unknown')}`}>
@@ -1193,13 +1746,13 @@ export default function App() {
                           </button>
                           <button
                             onClick={() => handleVerify(c.crossing_id, 'Unverified')}
-                            className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700"
+                            className="px-2 py-1 rounded bg-[#101A2C] hover:bg-[#1E293B] text-[#D4D4D8] border border-[#1E293B]"
                           >
                             Clear Verification
                           </button>
                           <button
                             onClick={() => handleToggleCrossingActive(c)}
-                            className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 ml-auto"
+                            className="px-2 py-1 rounded bg-[#101A2C] hover:bg-[#1E293B] text-[#D4D4D8] border border-[#1E293B] ml-auto"
                           >
                             {c.operational_status === 'active' ? 'Deactivate' : 'Activate'}
                           </button>
@@ -1212,19 +1765,19 @@ export default function App() {
 
               {/* Audit Trail */}
               {summary && (
-                <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2">
+                <div className="bg-[#101A2C] border border-[#1E293B] rounded-xl p-4 space-y-2">
                   <h2 className="text-sm font-semibold flex items-center gap-1.5">
                     <CheckCircle2 className="w-4 h-4 text-emerald-400" />
                     Audit Trail (SHA-256 Hash Chain)
                   </h2>
-                  <div className="text-xs text-slate-400">Source Health: {summary.data_source_health}</div>
+                  <div className="text-xs text-[#94A3B8]">Source Health: {summary.data_source_health}</div>
                   <div className="space-y-1 max-h-40 overflow-y-auto text-[11px] font-mono">
                     {summary.recent_audit_events.map((ev) => (
-                      <div key={ev.id} className="bg-slate-950 p-2 rounded border border-slate-800 flex justify-between">
+                      <div key={ev.id} className="bg-[#0B1220] p-2 rounded border border-[#1E293B] flex justify-between">
                         <span>
                           {ev.event_type} ({ev.entity_id})
                         </span>
-                        <span className="text-slate-500">{ev.record_hash}</span>
+                        <span className="text-[#94A3B8]">{ev.record_hash}</span>
                       </div>
                     ))}
                   </div>
@@ -1235,17 +1788,59 @@ export default function App() {
         </section>
         )}
 
+        {/* Split-Screen Live Map alongside Ambulance Navigation Controls on Desktop */}
+        {activeTab === 'ambulance' && (
+          <section className="lg:col-span-7 flex flex-col gap-2 min-h-[460px] lg:h-[calc(100vh-205px)]">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-[#101A2C] border border-[#1E293B] rounded-lg px-3 py-2">
+              <span className="font-medium text-[#F8FAFC]">Live Crossing &amp; Bypass Map</span>
+              <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#94A3B8]">
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-4 h-0.5 bg-[#FF4057] inline-block border-t border-dashed border-[#FF4057]" /> Blocked Direct
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-4 h-1 bg-[#00D6A0] inline-block rounded" /> RailClear Safe Route
+                </span>
+                <button
+                  onClick={() => setActiveTab('map')}
+                  className="px-2 py-0.5 rounded bg-[#101A2C] hover:bg-[#1E293B] text-[#F8FAFC] border border-[#1E293B] cursor-pointer"
+                >
+                  Full Map
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 min-h-[400px]">
+              <MeerutMap
+                crossings={crossings}
+                sections={sections}
+                ambulances={ambulances}
+                predictions={predictions}
+                activeAmbulanceId={activeAmbulanceId}
+                ambulancePos={ambPos}
+                destinationPos={[destination.lat, destination.lng]}
+                destinationName={destination.name}
+                routeResult={routeResult}
+                alarmActive={Boolean(activeAlarmBanner) || trapPhase === 'rerouted'}
+                isDriving={isSimulatingDrive || isLiveGpsTracking || trapPhase === 'warning' || trapPhase === 'rerouted'}
+                isLiveGps={isLiveGpsTracking}
+                gpsAccuracyM={gpsAccuracyM}
+                crossingAlertOverride={crossingAlertOverride}
+                onMapClick={handleMapClick}
+              />
+            </div>
+          </section>
+        )}
+
         {/* Dedicated Full-Screen Map Page */}
         {activeTab === 'map' && (
         <section className="lg:col-span-12 flex flex-col gap-2 min-h-[540px] lg:h-[calc(100vh-130px)]">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-slate-900 border border-slate-800 rounded-xl px-3 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-[#101A2C] border border-[#1E293B] rounded-xl px-3 py-2">
             <div className="flex flex-wrap items-center gap-3">
-              <span className="font-medium text-slate-200">Meerut Live Map — Full Page View</span>
+              <span className="font-medium text-[#F8FAFC]">Meerut Live Map — Full Page View</span>
               <div className="flex flex-wrap items-center gap-2">
                 <select
                   value={activeAmbulanceId}
                   onChange={(e) => handleSelectAmbulance(e.target.value)}
-                  className="bg-slate-950 border border-slate-700 rounded-md px-2 py-1 text-[11px] font-medium text-slate-100"
+                  className="bg-[#0B1220] border border-[#1E293B] focus:border-[#F8FAFC] outline-none rounded-md px-2 py-1 text-[11px] font-medium text-[#F8FAFC]"
                 >
                   {ambulances.length === 0 ? (
                     <option value="AMB-MRT-01">108-MEERUT-01</option>
@@ -1259,8 +1854,12 @@ export default function App() {
                 </select>
                 <select
                   value={selectedHospitalIdx}
-                  onChange={(e) => setSelectedHospitalIdx(Number(e.target.value))}
-                  className="bg-slate-950 border border-slate-700 rounded-md px-2 py-1 text-[11px] text-slate-100"
+                  onChange={(e) => {
+                    setCustomDest(null);
+                    setDestLabelOverride(null);
+                    setSelectedHospitalIdx(Number(e.target.value));
+                  }}
+                  className="bg-[#0B1220] border border-[#1E293B] focus:border-[#F8FAFC] outline-none rounded-md px-2 py-1 text-[11px] text-[#F8FAFC]"
                 >
                   {MEERUT_HOSPITALS.map((h, i) => (
                     <option key={h.name} value={i}>
@@ -1282,7 +1881,7 @@ export default function App() {
                 <button
                   onClick={() => handleCalculateRoute(ambPos[0], ambPos[1], activeAmbulanceId)}
                   disabled={routingLoading}
-                  className="px-2.5 py-1 rounded-md bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-[11px] font-semibold flex items-center gap-1"
+                  className="px-2.5 py-1 rounded-md bg-[#299CFF] hover:bg-[#1D84E8] disabled:opacity-50 text-white text-[11px] font-semibold flex items-center gap-1"
                 >
                   <RefreshCw className={`w-3 h-3 ${routingLoading ? 'animate-spin' : ''}`} />
                   Route
@@ -1309,7 +1908,7 @@ export default function App() {
                 </button>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-300">
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#D4D4D8]">
               <span className="flex items-center gap-1">
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" /> Clear / Open
               </span>
@@ -1320,14 +1919,14 @@ export default function App() {
                 <span className="w-2.5 h-2.5 rounded-full bg-red-500 inline-block" /> Closure / Closed
               </span>
               <span className="flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded-full bg-purple-500 inline-block" /> Stale / Unknown
+                <span className="w-2.5 h-2.5 rounded-full bg-[#94A3B8] inline-block" /> Stale / Unknown
               </span>
               <span className="flex items-center gap-1">
                 <span className="w-2.5 h-2.5 rounded-full bg-sky-400 inline-block" /> Overbridge
               </span>
               <button
                 onClick={() => setActiveTab('ambulance')}
-                className="flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700"
+                className="flex items-center gap-1 px-2 py-1 rounded bg-[#101A2C] hover:bg-[#1E293B] text-[#F8FAFC] border border-[#1E293B]"
                 title="Back to Ambulance Navigation"
               >
                 <Minimize2 className="w-3 h-3" />
@@ -1336,11 +1935,45 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex-1 min-h-[440px]">
+          <div className="relative flex-1 min-h-[440px]">
+            {/* Floating Google Maps-style Live Location & Route Planner Panel */}
+            {plannerOpen ? (
+              <div className="absolute top-3 left-3 right-3 sm:right-auto z-[1000]">
+                <RoutePlannerPanel
+                  startPos={ambPos}
+                  destPos={[destination.lat, destination.lng]}
+                  destName={destination.name}
+                  startLabelOverride={startLabelOverride}
+                  destLabelOverride={destLabelOverride}
+                  isLiveGpsTracking={isLiveGpsTracking}
+                  gpsAccuracyM={gpsAccuracyM}
+                  gpsError={gpsError}
+                  activeField={plannerActiveField}
+                  onActiveFieldChange={setPlannerActiveField}
+                  routeResult={routeResult}
+                  routingLoading={routingLoading}
+                  onSelectStart={handlePlannerSelectStart}
+                  onSelectDest={handlePlannerSelectDest}
+                  onSwapLocations={handleSwapLocations}
+                  onUsePreciseLocation={handleToggleLiveGps}
+                  onClose={() => setPlannerOpen(false)}
+                />
+              </div>
+            ) : (
+              <button
+                onClick={() => setPlannerOpen(true)}
+                className="absolute top-3 left-3 z-[1000] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white text-zinc-900 hover:bg-zinc-100 border border-zinc-300 shadow-md text-xs font-semibold cursor-pointer"
+              >
+                <Navigation className="w-3.5 h-3.5 text-blue-600" />
+                Directions
+              </button>
+            )}
+
             <MeerutMap
               crossings={crossings}
               sections={sections}
               ambulances={ambulances}
+              predictions={predictions}
               activeAmbulanceId={activeAmbulanceId}
               ambulancePos={ambPos}
               destinationPos={[destination.lat, destination.lng]}
@@ -1348,7 +1981,10 @@ export default function App() {
               routeResult={routeResult}
               alarmActive={Boolean(activeAlarmBanner)}
               isDriving={isSimulatingDrive || isLiveGpsTracking}
-              onMapClick={mapClickMode !== 'none' ? handleMapClick : undefined}
+              isLiveGps={isLiveGpsTracking}
+              gpsAccuracyM={gpsAccuracyM}
+              crossingAlertOverride={crossingAlertOverride}
+              onMapClick={handleMapClick}
             />
           </div>
         </section>

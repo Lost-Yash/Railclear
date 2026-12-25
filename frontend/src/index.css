@@ -1,20 +1,55 @@
 @import "tailwindcss";
 @import "leaflet/dist/leaflet.css";
 
+:root {
+  --rc-bg: #070b16;
+  --rc-bg-secondary: #0b1220;
+  --rc-surface: #101a2c;
+  --rc-border: #1e293b;
+  --rc-accent: #00d6a0;
+  --rc-danger: #ff4057;
+  --rc-warning: #ffb020;
+  --rc-info: #299cff;
+  --rc-text: #f8fafc;
+  --rc-text-muted: #94a3b8;
+}
+
 html {
   scroll-behavior: smooth;
-  background-color: #050814;
+  background-color: var(--rc-bg);
 }
 
 body {
-  background-color: #050814;
-  color: #f8fafc;
+  background-color: var(--rc-bg);
+  color: var(--rc-text);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
 
 .leaflet-container {
   width: 100%;
   height: 100%;
-  background: #0f172a;
+  background: var(--rc-bg-secondary);
+}
+
+.leaflet-popup-content-wrapper {
+  background: #0b1220;
+  color: #f8fafc;
+  border: 1px solid #1e293b;
+  border-radius: 12px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+}
+
+.leaflet-popup-tip {
+  background: #0b1220;
+  border: 1px solid #1e293b;
+}
+
+.leaflet-popup-close-button {
+  color: #94a3b8 !important;
+}
+
+.leaflet-popup-close-button:hover {
+  color: #f8fafc !important;
 }
 
 @keyframes twinkle {
@@ -34,4 +69,31 @@ body {
 
 .animate-dash-flow {
   animation: dashFlow 2.2s linear infinite;
+}
+
+/* Google Maps-style pulsing blue live-location dot */
+@keyframes gpsPulse {
+  0% {
+    transform: scale(0.8);
+    opacity: 0.75;
+  }
+  70% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+.railclear-live-dot-pulse {
+  animation: gpsPulse 2s ease-out infinite;
+}
+
+/* Subtle glass panel helper */
+.rc-glass {
+  background: linear-gradient(180deg, rgba(16, 26, 44, 0.92) 0%, rgba(11, 18, 32, 0.92) 100%);
+  border: 1px solid var(--rc-border);
+  backdrop-filter: blur(10px);
 }
