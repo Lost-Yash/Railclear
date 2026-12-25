@@ -7,6 +7,8 @@ import {
   CheckCircle2,
   Clock,
   LocateFixed,
+  Lock,
+  LogOut,
   Map as MapIcon,
   MapPin,
   Minimize2,
@@ -84,7 +86,24 @@ function statusBadgeClass(status: string): string {
 
 export default function App() {
   const [viewMode, setViewMode] = useState<'landing' | 'app'>('landing');
-  const [activeTab, setActiveTab] = useState<Tab>('ambulance');
+  const [activeTab, setActiveTab] = useState<Tab>('map');
+  const [driverAuthed, setDriverAuthed] = useState<boolean>(() => {
+    try {
+      return window.sessionStorage.getItem('rc_driver_authed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [adminAuthed, setAdminAuthed] = useState<boolean>(() => {
+    try {
+      return window.sessionStorage.getItem('rc_admin_authed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [driverPinInput, setDriverPinInput] = useState('');
+  const [adminPassInput, setAdminPassInput] = useState('');
+  const [authError, setAuthError] = useState<string | null>(null);
   const [lastSyncAt, setLastSyncAt] = useState<Date>(new Date());
   const [showNotifMenu, setShowNotifMenu] = useState(false);
   const [crossings, setCrossings] = useState<Crossing[]>([]);
@@ -789,20 +808,23 @@ export default function App() {
           </div>
         </button>
 
-        {/* Clean 3-Tab Navigation — Same Simple Order on Mobile & Laptop */}
+        {/* Clean 3-Tab Role Navigation: Public (Open), Ambulance (Protected), Admin (Protected) */}
         <nav className="order-3 lg:order-2 w-full lg:w-auto grid grid-cols-3 lg:flex items-center gap-1 bg-[#070B16] p-1 rounded-xl border border-[#1E293B]">
           {(
             [
-              ['ambulance', 'Ambulance', Siren],
-              ['map', 'Live Map', MapIcon],
-              ['admin', 'Admin', Activity],
+              ['map', 'Public', MapIcon, false],
+              ['ambulance', 'Ambulance', Siren, !driverAuthed],
+              ['admin', 'Admin', Activity, !adminAuthed],
             ] as const
-          ).map(([tab, label, Icon]) => {
+          ).map(([tab, label, Icon, isLocked]) => {
             const active = activeTab === tab || (tab === 'admin' && activeTab === 'coordinator');
             return (
               <button
                 key={tab}
-                onClick={() => setActiveTab(tab)}
+                onClick={() => {
+                  setAuthError(null);
+                  setActiveTab(tab);
+                }}
                 className={`flex items-center justify-center gap-1.5 px-3 sm:px-5 py-2 rounded-lg text-xs font-bold tracking-wide transition cursor-pointer whitespace-nowrap ${
                   active
                     ? 'bg-[#00D6A0] text-[#052E24] shadow-[0_0_20px_rgba(0,214,160,0.3)]'
@@ -811,6 +833,7 @@ export default function App() {
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
                 {label}
+                {isLocked && <Lock className="w-3 h-3 opacity-75 shrink-0" />}
               </button>
             );
           })}
@@ -923,8 +946,8 @@ export default function App() {
 
       {/* Main Workspace */}
       <main className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 p-4">
-        {/* Emergency Response Command Centre Header & 4 KPI Cards (Overview & Route Intelligence) */}
-        {activeTab === 'ambulance' && (
+        {/* Emergency Response Command Centre Header & 4 KPI Cards (only when Driver is signed in) */}
+        {activeTab === 'ambulance' && driverAuthed && (
           <div className="lg:col-span-12 space-y-4">
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
               <div>
@@ -999,8 +1022,8 @@ export default function App() {
           </div>
         )}
 
-        {/* Live Crossing-on-Route Alert Banner (prominently shown above controls & map on Ambulance view) */}
-        {activeTab === 'ambulance' && (() => {
+        {/* Live Crossing-on-Route Alert Banner (only when Driver is signed in) */}
+        {activeTab === 'ambulance' && driverAuthed && (() => {
           const riskCrossing = routeResult?.primary_route.crossings_encountered.find(
             (c) =>
               c.verified_status === 'Verified Closed' ||
@@ -1099,12 +1122,105 @@ export default function App() {
         <section
           className={
             activeTab === 'ambulance'
-              ? 'lg:col-span-5 flex flex-col gap-4 lg:max-h-[calc(100vh-205px)] lg:overflow-y-auto pr-1'
+              ? driverAuthed
+                ? 'lg:col-span-5 flex flex-col gap-4 lg:max-h-[calc(100vh-205px)] lg:overflow-y-auto pr-1'
+                : 'lg:col-span-12 max-w-5xl mx-auto w-full flex flex-col gap-4'
               : 'lg:col-span-12 max-w-5xl mx-auto w-full flex flex-col gap-4'
           }
         >
-          {activeTab === 'ambulance' && (
+          {/* Role-Gated Ambulance Driver Login */}
+          {activeTab === 'ambulance' && !driverAuthed && (
+            <div className="max-w-md mx-auto w-full my-8 bg-[#101A2C] border border-[#1E293B] rounded-2xl p-6 space-y-4 shadow-xl">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#FF4057]/15 border border-[#FF4057]/40 flex items-center justify-center">
+                  <Siren className="w-5 h-5 text-[#FF4057]" />
+                </div>
+                <div>
+                  <h2 className="text-base font-bold text-[#F8FAFC]">Ambulance Driver Access</h2>
+                  <p className="text-xs text-[#94A3B8]">Authorized 108 emergency unit login</p>
+                </div>
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (driverPinInput.trim() === '108') {
+                    setDriverAuthed(true);
+                    setAuthError(null);
+                    setDriverPinInput('');
+                    try {
+                      window.sessionStorage.setItem('rc_driver_authed', '1');
+                    } catch {
+                      // ignore
+                    }
+                  } else {
+                    setAuthError('Invalid Driver PIN. Demo PIN: 108');
+                  }
+                }}
+                className="space-y-3"
+              >
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[#94A3B8]">Unit Callsign</label>
+                  <select
+                    value={activeAmbulanceId}
+                    onChange={(e) => setActiveAmbulanceId(e.target.value)}
+                    className="w-full bg-[#0B1220] border border-[#1E293B] rounded-lg px-3 py-2 text-sm text-[#F8FAFC]"
+                  >
+                    <option value="AMB-MRT-01">108-MEERUT-01</option>
+                    <option value="AMB-MRT-02">108-MEERUT-02</option>
+                    <option value="AMB-MRT-03">108-MEERUT-03</option>
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[#94A3B8]">Driver Access PIN</label>
+                  <input
+                    type="password"
+                    value={driverPinInput}
+                    onChange={(e) => setDriverPinInput(e.target.value)}
+                    placeholder="Enter Driver PIN (demo: 108)"
+                    className="w-full bg-[#0B1220] border border-[#1E293B] focus:border-[#00D6A0] outline-none rounded-lg px-3 py-2 text-sm text-[#F8FAFC]"
+                    required
+                  />
+                </div>
+                {authError && (
+                  <div className="text-xs text-[#FF7A8A] bg-[#FF4057]/10 border border-[#5F1D2B] rounded-lg px-3 py-2">
+                    {authError}
+                  </div>
+                )}
+                <button
+                  type="submit"
+                  className="w-full py-2.5 rounded-lg bg-[#00D6A0] hover:bg-[#00BD8D] text-[#052E24] font-bold text-sm cursor-pointer"
+                >
+                  Unlock Ambulance Console
+                </button>
+              </form>
+              <p className="text-[11px] text-[#94A3B8] text-center">
+                MVP demo gate (PIN: <code className="text-[#F8FAFC]">108</code>) — public commuters can use the{' '}
+                <button onClick={() => setActiveTab('map')} className="text-[#299CFF] underline cursor-pointer">
+                  Public
+                </button>{' '}
+                tab with no login.
+              </p>
+            </div>
+          )}
+
+          {activeTab === 'ambulance' && driverAuthed && (
             <>
+              <div className="flex items-center justify-between bg-[#101A2C] border border-[#1E293B] rounded-lg px-3 py-2 text-xs">
+                <span className="text-[#00D6A0] font-semibold">Signed in as Driver ({activeAmbulanceId})</span>
+                <button
+                  onClick={() => {
+                    setDriverAuthed(false);
+                    try {
+                      window.sessionStorage.removeItem('rc_driver_authed');
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" /> Lock
+                </button>
+              </div>
               {/* Ambulance GPS & Destination Card */}
               <div className="bg-[#101A2C] border border-[#1E293B] rounded-xl p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
@@ -1432,32 +1548,107 @@ export default function App() {
             </>
           )}
 
-          {(activeTab === 'admin' || activeTab === 'coordinator') && (
-            <div className="grid grid-cols-2 gap-1.5 bg-[#0B1220] p-1 rounded-xl border border-[#1E293B]">
-              <button
-                onClick={() => setActiveTab('admin')}
-                className={`py-2 px-3 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                  activeTab === 'admin'
-                    ? 'bg-[#101A2C] text-[#00D6A0] border border-[#00D6A0]/35'
-                    : 'text-[#94A3B8] hover:text-[#F8FAFC]'
-                }`}
+          {/* Role-Gated Admin / Coordinator Login */}
+          {(activeTab === 'admin' || activeTab === 'coordinator') && !adminAuthed && (
+            <div className="max-w-md mx-auto w-full my-8 bg-[#101A2C] border border-[#1E293B] rounded-2xl p-6 space-y-4 shadow-xl">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#299CFF]/15 border border-[#299CFF]/40 flex items-center justify-center">
+                  <Lock className="w-5 h-5 text-[#299CFF]" />
+                </div>
+                <div>
+                  <h2 className="text-base font-bold text-[#F8FAFC]">Administrator Access</h2>
+                  <p className="text-xs text-[#94A3B8]">Restricted to authorized railway &amp; system admins</p>
+                </div>
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (adminPassInput.trim() === 'admin123') {
+                    setAdminAuthed(true);
+                    setAuthError(null);
+                    setAdminPassInput('');
+                    try {
+                      window.sessionStorage.setItem('rc_admin_authed', '1');
+                    } catch {
+                      // ignore
+                    }
+                  } else {
+                    setAuthError('Invalid admin password. Demo password: admin123');
+                  }
+                }}
+                className="space-y-3"
               >
-                Crossings &amp; Live APIs
-              </button>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[#94A3B8]">Admin Password</label>
+                  <input
+                    type="password"
+                    value={adminPassInput}
+                    onChange={(e) => setAdminPassInput(e.target.value)}
+                    placeholder="Enter admin password (demo: admin123)"
+                    className="w-full bg-[#0B1220] border border-[#1E293B] focus:border-[#00D6A0] outline-none rounded-lg px-3 py-2 text-sm text-[#F8FAFC]"
+                    required
+                  />
+                </div>
+                {authError && (
+                  <div className="text-xs text-[#FF7A8A] bg-[#FF4057]/10 border border-[#5F1D2B] rounded-lg px-3 py-2">
+                    {authError}
+                  </div>
+                )}
+                <button
+                  type="submit"
+                  className="w-full py-2.5 rounded-lg bg-[#299CFF] hover:bg-[#1D84E8] text-white font-bold text-sm cursor-pointer"
+                >
+                  Unlock Admin Console
+                </button>
+              </form>
+              <p className="text-[11px] text-[#94A3B8] text-center">
+                MVP demo gate (Password: <code className="text-[#F8FAFC]">admin123</code>) — connect backend JWT auth
+                before production deployment.
+              </p>
+            </div>
+          )}
+
+          {(activeTab === 'admin' || activeTab === 'coordinator') && adminAuthed && (
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+              <div className="flex-1 grid grid-cols-2 gap-1.5 bg-[#0B1220] p-1 rounded-xl border border-[#1E293B]">
+                <button
+                  onClick={() => setActiveTab('admin')}
+                  className={`py-2 px-3 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    activeTab === 'admin'
+                      ? 'bg-[#101A2C] text-[#00D6A0] border border-[#00D6A0]/35'
+                      : 'text-[#94A3B8] hover:text-[#F8FAFC]'
+                  }`}
+                >
+                  Crossings &amp; Live APIs
+                </button>
+                <button
+                  onClick={() => setActiveTab('coordinator')}
+                  className={`py-2 px-3 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    activeTab === 'coordinator'
+                      ? 'bg-[#101A2C] text-[#00D6A0] border border-[#00D6A0]/35'
+                      : 'text-[#94A3B8] hover:text-[#F8FAFC]'
+                  }`}
+                >
+                  Trains, Alarms &amp; Logs
+                </button>
+              </div>
               <button
-                onClick={() => setActiveTab('coordinator')}
-                className={`py-2 px-3 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                  activeTab === 'coordinator'
-                    ? 'bg-[#101A2C] text-[#00D6A0] border border-[#00D6A0]/35'
-                    : 'text-[#94A3B8] hover:text-[#F8FAFC]'
-                }`}
+                onClick={() => {
+                  setAdminAuthed(false);
+                  try {
+                    window.sessionStorage.removeItem('rc_admin_authed');
+                  } catch {
+                    // ignore
+                  }
+                }}
+                className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-[#101A2C] border border-[#1E293B] text-xs text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
               >
-                Trains, Alarms &amp; Logs
+                <LogOut className="w-3.5 h-3.5" /> Lock Admin
               </button>
             </div>
           )}
 
-          {activeTab === 'coordinator' && (
+          {activeTab === 'coordinator' && adminAuthed && (
             <>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <div className="bg-[#101A2C] border border-[#1E293B] rounded-xl p-3">
@@ -1606,7 +1797,7 @@ export default function App() {
             </>
           )}
 
-          {activeTab === 'admin' && (
+          {activeTab === 'admin' && adminAuthed && (
             <>
               {/* Real Data Connectors (OSM + Live Train API) */}
               <div className="bg-[#101A2C] border border-[#1E293B] rounded-lg p-4 space-y-3">
@@ -1807,8 +1998,8 @@ export default function App() {
         </section>
         )}
 
-        {/* Split-Screen Live Map alongside Ambulance Navigation Controls on Desktop */}
-        {activeTab === 'ambulance' && (
+        {/* Split-Screen Live Map alongside Ambulance Navigation Controls (only when Driver is signed in) */}
+        {activeTab === 'ambulance' && driverAuthed && (
           <section className="lg:col-span-7 flex flex-col gap-2 min-h-[460px] lg:h-[calc(100vh-205px)]">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-[#101A2C] border border-[#1E293B] rounded-lg px-3 py-2">
               <span className="font-medium text-[#F8FAFC]">Live Crossing &amp; Bypass Map</span>
@@ -1855,18 +2046,18 @@ export default function App() {
           <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2 text-xs bg-[#101A2C] border border-[#1E293B] rounded-xl px-3 py-2">
             <div className="flex items-center justify-between sm:justify-start gap-3">
               <span className="font-medium text-[#F8FAFC]">
-                <span className="sm:hidden">Live Map</span>
-                <span className="hidden sm:inline">Meerut Live Map — Full Page View</span>
+                <span className="sm:hidden">Public Crossing Map</span>
+                <span className="hidden sm:inline">Public Live Crossing Map — Meerut (Open Access)</span>
               </span>
               <button
                 onClick={() => setActiveTab('ambulance')}
                 className="sm:hidden flex items-center gap-1 px-2 py-1 rounded bg-[#0B1220] hover:bg-[#1E293B] text-[#F8FAFC] border border-[#1E293B] text-[11px]"
               >
                 <Minimize2 className="w-3 h-3" />
-                Back
+                Driver
               </button>
             </div>
-            <div className="grid grid-cols-4 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2">
+            <div className={`${driverAuthed ? 'grid-cols-4' : 'grid-cols-3'} grid sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2`}>
               <select
                 value={activeAmbulanceId}
                 onChange={(e) => handleSelectAmbulance(e.target.value)}
@@ -1928,14 +2119,16 @@ export default function App() {
                 {isSimulatingDrive ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
                 {isSimulatingDrive ? 'Stop' : 'Drive'}
               </button>
-              <button
-                onClick={handleSendEmergencyAlarm}
-                disabled={alarmSending}
-                className="justify-center px-2 py-1.5 sm:py-1 rounded-md bg-red-600 hover:bg-red-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-              >
-                <Siren className="w-3 h-3" />
-                Alarm
-              </button>
+              {driverAuthed && (
+                <button
+                  onClick={handleSendEmergencyAlarm}
+                  disabled={alarmSending}
+                  className="justify-center px-2 py-1.5 sm:py-1 rounded-md bg-red-600 hover:bg-red-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <Siren className="w-3 h-3" />
+                  Alarm
+                </button>
+              )}
             </div>
             <div className="hidden sm:flex flex-wrap items-center gap-3 text-[11px] text-[#D4D4D8]">
               <span className="flex items-center gap-1">
