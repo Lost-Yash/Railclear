@@ -44,6 +44,7 @@ import {
   verifyCrossing,
 } from './api';
 import { MeerutMap } from './components/MeerutMap';
+import { DriveSheet } from './components/DriveSheet';
 import { RoutePlannerPanel, reverseGeocode, type RoutePlace } from './components/RoutePlannerPanel';
 import { LandingPage } from './components/landing/LandingPage';
 import type { LiveStatusMetrics } from './components/landing/LiveStatusPreview';
@@ -152,6 +153,7 @@ export default function App() {
   const [selectedHospitalIdx, setSelectedHospitalIdx] = useState<number>(0);
   const [customDest, setCustomDest] = useState<{ name: string; lat: number; lng: number } | null>(null);
   const [plannerOpen, setPlannerOpen] = useState<boolean>(true);
+  const [driveSheetOpen, setDriveSheetOpen] = useState<boolean>(false);
   const [plannerActiveField, setPlannerActiveField] = useState<'start' | 'dest'>('start');
   const [startLabelOverride, setStartLabelOverride] = useState<string | null>(null);
   const [destLabelOverride, setDestLabelOverride] = useState<string | null>(null);
@@ -2181,11 +2183,10 @@ export default function App() {
                 Route
               </button>
               <button
-                onClick={() => setIsSimulatingDrive((v) => !v)}
-                disabled={!routeResult}
+                onClick={() => setDriveSheetOpen((v) => !v)}
                 className={`justify-center px-2 py-1.5 sm:py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 border cursor-pointer ${
-                  isSimulatingDrive
-                    ? 'bg-red-600/20 text-red-300 border-red-500/40'
+                  driveSheetOpen || isSimulatingDrive
+                    ? 'bg-[#00D6A0] text-[#052E24] border-[#00D6A0]'
                     : 'bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border-emerald-500/40'
                 }`}
               >
@@ -2291,6 +2292,24 @@ export default function App() {
         </section>
         )}
       </main>
+
+      {/* Google Maps-style Drive Bottom Sheet */}
+      <DriveSheet
+        open={driveSheetOpen}
+        destinationName={destination.name}
+        routeResult={routeResult}
+        isDriving={isSimulatingDrive || isLiveGpsTracking}
+        onStartDrive={() => {
+          setDriveSheetOpen(false);
+          setIsSimulatingDrive(true);
+        }}
+        onStopDrive={() => {
+          setIsSimulatingDrive(false);
+          setIsLiveGpsTracking(false);
+        }}
+        onNearestHospital={handleSelectNearestHospital}
+        onClose={() => setDriveSheetOpen(false)}
+      />
     </div>
   );
 }
