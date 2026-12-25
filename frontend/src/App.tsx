@@ -45,6 +45,8 @@ import {
 } from './api';
 import { MeerutMap } from './components/MeerutMap';
 import { DriveSheet } from './components/DriveSheet';
+import { NavigationOverlay } from './components/NavigationOverlay';
+import { FatakStatusPanel, getFatakCounts } from './components/FatakStatusPanel';
 import { RoutePlannerPanel, reverseGeocode, type RoutePlace } from './components/RoutePlannerPanel';
 import { LandingPage } from './components/landing/LandingPage';
 import type { LiveStatusMetrics } from './components/landing/LiveStatusPreview';
@@ -154,6 +156,8 @@ export default function App() {
   const [customDest, setCustomDest] = useState<{ name: string; lat: number; lng: number } | null>(null);
   const [plannerOpen, setPlannerOpen] = useState<boolean>(true);
   const [driveSheetOpen, setDriveSheetOpen] = useState<boolean>(false);
+  const [navModeOpen, setNavModeOpen] = useState<boolean>(false);
+  const [fatakPanelOpen, setFatakPanelOpen] = useState<boolean>(false);
   const [plannerActiveField, setPlannerActiveField] = useState<'start' | 'dest'>('start');
   const [startLabelOverride, setStartLabelOverride] = useState<string | null>(null);
   const [destLabelOverride, setDestLabelOverride] = useState<string | null>(null);
@@ -903,6 +907,18 @@ export default function App() {
             <span className={`w-1.5 h-1.5 rounded-full ${wsConnected ? 'bg-[#00D6A0] animate-pulse' : 'bg-[#FF4057]'}`} />
             {wsConnected ? 'Live System' : 'Reconnecting'}
           </span>
+
+          <button
+            onClick={() => setFatakPanelOpen(true)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#00D6A0]/15 hover:bg-[#00D6A0]/25 border border-[#00D6A0]/40 text-[#00D6A0] text-[11px] font-bold cursor-pointer whitespace-nowrap"
+            title="See which fataks (railway crossings) are open"
+          >
+            <span className="w-2 h-2 rounded-full bg-[#00D6A0]" />
+            {(() => {
+              const fc = getFatakCounts(crossings);
+              return `${fc.open}/${fc.total} Open`;
+            })()}
+          </button>
 
           <button
             onClick={() => setShowNotifMenu((v) => !v)}
@@ -2293,6 +2309,31 @@ export default function App() {
         )}
       </main>
 
+      {/* Fatak (Railway Crossing) Open/Closed List Modal */}
+      <FatakStatusPanel
+        open={fatakPanelOpen}
+        crossings={crossings}
+        onClose={() => setFatakPanelOpen(false)}
+        onViewOnMap={(c) => {
+          setActiveTab('map');
+          setToast(`${c.name} — ${c.status?.predicted_status || 'Unknown'}`);
+        }}
+      />
+
+      {/* Full-Screen Turn-by-Turn Ambulance Navigation Mode */}
+      <NavigationOverlay
+        open={navModeOpen}
+        destinationName={destination.name}
+        routeResult={routeResult}
+        crossings={crossings}
+        initialPos={ambPos}
+        isLiveGps={isLiveGpsTracking}
+        onExit={() => {
+          setNavModeOpen(false);
+          setIsSimulatingDrive(false);
+        }}
+      />
+
       {/* Google Maps-style Drive Bottom Sheet */}
       <DriveSheet
         open={driveSheetOpen}
@@ -2301,7 +2342,7 @@ export default function App() {
         isDriving={isSimulatingDrive || isLiveGpsTracking}
         onStartDrive={() => {
           setDriveSheetOpen(false);
-          setIsSimulatingDrive(true);
+          setNavModeOpen(true);
         }}
         onStopDrive={() => {
           setIsSimulatingDrive(false);
