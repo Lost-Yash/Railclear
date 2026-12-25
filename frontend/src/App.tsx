@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
-  BarChart3,
   Bell,
   BellRing,
   CheckCircle2,
@@ -15,7 +14,6 @@ import {
   Play,
   Plus,
   RefreshCw,
-  Route,
   Siren,
   Square,
   Train,
@@ -87,7 +85,6 @@ function statusBadgeClass(status: string): string {
 export default function App() {
   const [viewMode, setViewMode] = useState<'landing' | 'app'>('landing');
   const [activeTab, setActiveTab] = useState<Tab>('ambulance');
-  const [navSection, setNavSection] = useState<'overview' | 'map' | 'crossings' | 'trains' | 'routing' | 'analytics'>('overview');
   const [lastSyncAt, setLastSyncAt] = useState<Date>(new Date());
   const [showNotifMenu, setShowNotifMenu] = useState(false);
   const [crossings, setCrossings] = useState<Crossing[]>([]);
@@ -792,30 +789,24 @@ export default function App() {
           </div>
         </button>
 
-        {/* Centre Navigation (single scrollable row on mobile, centered on laptop) */}
-        <nav className="order-3 lg:order-2 w-full lg:w-auto flex items-center gap-1 bg-[#070B16]/80 p-1 rounded-lg border border-[#1E293B] overflow-x-auto flex-nowrap">
+        {/* Clean 3-Tab Navigation — Same Simple Order on Mobile & Laptop */}
+        <nav className="order-3 lg:order-2 w-full lg:w-auto grid grid-cols-3 lg:flex items-center gap-1 bg-[#070B16] p-1 rounded-xl border border-[#1E293B]">
           {(
             [
-              ['overview', 'Overview', 'ambulance', Activity],
-              ['map', 'Live Map', 'map', MapIcon],
-              ['crossings', 'Crossings', 'admin', MapPin],
-              ['trains', 'Train Monitoring', 'coordinator', Train],
-              ['routing', 'Route Intelligence', 'ambulance', Route],
-              ['analytics', 'Analytics', 'coordinator', BarChart3],
+              ['ambulance', 'Ambulance', Siren],
+              ['map', 'Live Map', MapIcon],
+              ['admin', 'Admin', Activity],
             ] as const
-          ).map(([secId, label, tab, Icon]) => {
-            const active = navSection === secId;
+          ).map(([tab, label, Icon]) => {
+            const active = activeTab === tab || (tab === 'admin' && activeTab === 'coordinator');
             return (
               <button
-                key={secId}
-                onClick={() => {
-                  setNavSection(secId);
-                  setActiveTab(tab);
-                }}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-medium transition cursor-pointer whitespace-nowrap shrink-0 ${
+                key={tab}
+                onClick={() => setActiveTab(tab)}
+                className={`flex items-center justify-center gap-1.5 px-3 sm:px-5 py-2 rounded-lg text-xs font-bold tracking-wide transition cursor-pointer whitespace-nowrap ${
                   active
-                    ? 'bg-[#101A2C] text-[#00D6A0] border border-[#00D6A0]/35'
-                    : 'text-[#94A3B8] hover:text-[#F8FAFC] border border-transparent'
+                    ? 'bg-[#00D6A0] text-[#052E24] shadow-[0_0_20px_rgba(0,214,160,0.3)]'
+                    : 'text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-[#101A2C]'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -1439,6 +1430,31 @@ export default function App() {
                 </div>
               )}
             </>
+          )}
+
+          {(activeTab === 'admin' || activeTab === 'coordinator') && (
+            <div className="grid grid-cols-2 gap-1.5 bg-[#0B1220] p-1 rounded-xl border border-[#1E293B]">
+              <button
+                onClick={() => setActiveTab('admin')}
+                className={`py-2 px-3 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  activeTab === 'admin'
+                    ? 'bg-[#101A2C] text-[#00D6A0] border border-[#00D6A0]/35'
+                    : 'text-[#94A3B8] hover:text-[#F8FAFC]'
+                }`}
+              >
+                Crossings &amp; Live APIs
+              </button>
+              <button
+                onClick={() => setActiveTab('coordinator')}
+                className={`py-2 px-3 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  activeTab === 'coordinator'
+                    ? 'bg-[#101A2C] text-[#00D6A0] border border-[#00D6A0]/35'
+                    : 'text-[#94A3B8] hover:text-[#F8FAFC]'
+                }`}
+              >
+                Trains, Alarms &amp; Logs
+              </button>
+            </div>
           )}
 
           {activeTab === 'coordinator' && (
