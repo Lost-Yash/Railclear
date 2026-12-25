@@ -786,7 +786,7 @@ export default function App() {
             <div className="text-xs sm:text-sm font-bold tracking-[0.08em] text-[#F8FAFC] leading-none group-hover:text-[#00D6A0] transition">
               RAILCLEAR
             </div>
-            <div className="text-[8px] sm:text-[9px] font-semibold tracking-[0.16em] text-[#94A3B8] mt-1">
+            <div className="hidden sm:block text-[9px] font-semibold tracking-[0.16em] text-[#94A3B8] mt-1">
               EMERGENCY INTELLIGENCE
             </div>
           </div>
@@ -909,9 +909,12 @@ export default function App() {
 
       {/* Safety Advisory Banner */}
       <div className="bg-[#16130C] border-b border-[#6B4E16] px-4 py-1.5 text-xs text-[#FFB020] flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 min-w-0">
           <AlertTriangle className="w-3.5 h-3.5 text-[#FFB020] shrink-0" />
-          <span>
+          <span className="sm:hidden truncate">
+            <strong>Advisory only</strong> — obey railway signals &amp; gates.
+          </span>
+          <span className="hidden sm:inline">
             <strong>ADVISORY ONLY:</strong> RailClear distinguishes <em>Predicted</em> train windows from{' '}
             <em>Verified</em> gate states. Railway signals, barriers, and authorized railway instructions always take
             priority.
@@ -946,11 +949,11 @@ export default function App() {
                   <MapPin className="w-3.5 h-3.5 text-[#00D6A0]" />
                   Meerut, Uttar Pradesh
                 </span>
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#101A2C] border border-[#1E293B] text-[#94A3B8] font-mono">
+                <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#101A2C] border border-[#1E293B] text-[#94A3B8] font-mono">
                   <Clock className="w-3.5 h-3.5 text-[#299CFF]" />
                   {new Date().toLocaleDateString()} • {new Date().toLocaleTimeString()}
                 </span>
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#101A2C] border border-[#1E293B] text-[#94A3B8]">
+                <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#101A2C] border border-[#1E293B] text-[#94A3B8]">
                   Synced {lastSyncAt.toLocaleTimeString()}
                 </span>
               </div>
@@ -1153,14 +1156,14 @@ export default function App() {
                 )}
 
                 <div className="text-xs text-[#94A3B8] flex flex-wrap items-center gap-2">
-                  <span>
+                  <span className="hidden sm:inline">
                     Coords: {ambPos[0]}, {ambPos[1]}
                   </span>
                   <button
                     onClick={handleToggleLiveGps}
-                    className={`px-2.5 py-1 rounded border font-semibold flex items-center gap-1 ${
+                    className={`w-full sm:w-auto justify-center px-2.5 py-1.5 sm:py-1 rounded border font-semibold flex items-center gap-1 cursor-pointer ${
                       isLiveGpsTracking
-                        ? 'bg-emerald-600 text-white border-emerald-400 '
+                        ? 'bg-emerald-600 text-white border-emerald-400'
                         : 'bg-sky-600/20 hover:bg-sky-600/30 text-sky-200 border-sky-500/40'
                     }`}
                   >
@@ -1169,7 +1172,7 @@ export default function App() {
                   </button>
                   <button
                     onClick={handleUseBrowserGps}
-                    className="px-2 py-1 rounded bg-[#101A2C] hover:bg-[#1E293B] text-[#F8FAFC] border border-[#1E293B]"
+                    className="hidden sm:inline-flex px-2 py-1 rounded bg-[#101A2C] hover:bg-[#1E293B] text-[#F8FAFC] border border-[#1E293B] cursor-pointer"
                   >
                     One-Time GPS
                   </button>
@@ -1178,7 +1181,7 @@ export default function App() {
                       setMapClickMode(mapClickMode === 'ambulance' ? 'none' : 'ambulance');
                       if (mapClickMode !== 'ambulance') setActiveTab('map');
                     }}
-                    className={`px-2 py-1 rounded border ${
+                    className={`hidden sm:inline-flex px-2 py-1 rounded border cursor-pointer ${
                       mapClickMode === 'ambulance'
                         ? 'bg-[#299CFF] text-white border-[#299CFF]'
                         : 'bg-[#101A2C] hover:bg-[#1E293B] text-[#F8FAFC] border-[#1E293B]'
@@ -1833,82 +1836,92 @@ export default function App() {
         {/* Dedicated Full-Screen Map Page */}
         {activeTab === 'map' && (
         <section className="lg:col-span-12 flex flex-col gap-2 min-h-[540px] lg:h-[calc(100vh-130px)]">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-[#101A2C] border border-[#1E293B] rounded-xl px-3 py-2">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="font-medium text-[#F8FAFC]">Meerut Live Map — Full Page View</span>
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  value={activeAmbulanceId}
-                  onChange={(e) => handleSelectAmbulance(e.target.value)}
-                  className="bg-[#0B1220] border border-[#1E293B] focus:border-[#F8FAFC] outline-none rounded-md px-2 py-1 text-[11px] font-medium text-[#F8FAFC]"
-                >
-                  {ambulances.length === 0 ? (
-                    <option value="AMB-MRT-01">108-MEERUT-01</option>
-                  ) : (
-                    ambulances.map((a) => (
-                      <option key={a.ambulance_id} value={a.ambulance_id}>
-                        {a.callsign}
-                      </option>
-                    ))
-                  )}
-                </select>
-                <select
-                  value={selectedHospitalIdx}
-                  onChange={(e) => {
-                    setCustomDest(null);
-                    setDestLabelOverride(null);
-                    setSelectedHospitalIdx(Number(e.target.value));
-                  }}
-                  className="bg-[#0B1220] border border-[#1E293B] focus:border-[#F8FAFC] outline-none rounded-md px-2 py-1 text-[11px] text-[#F8FAFC]"
-                >
-                  {MEERUT_HOSPITALS.map((h, i) => (
-                    <option key={h.name} value={i}>
-                      {h.name}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  onClick={handleToggleLiveGps}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 border ${
-                    isLiveGpsTracking
-                      ? 'bg-emerald-600 text-white border-emerald-400'
-                      : 'bg-sky-600/20 hover:bg-sky-600/30 text-sky-200 border-sky-500/40'
-                  }`}
-                >
-                  <LocateFixed className="w-3 h-3" />
-                  {isLiveGpsTracking ? 'GPS Live' : 'Live GPS'}
-                </button>
-                <button
-                  onClick={() => handleCalculateRoute(ambPos[0], ambPos[1], activeAmbulanceId)}
-                  disabled={routingLoading}
-                  className="px-2.5 py-1 rounded-md bg-[#299CFF] hover:bg-[#1D84E8] disabled:opacity-50 text-white text-[11px] font-semibold flex items-center gap-1"
-                >
-                  <RefreshCw className={`w-3 h-3 ${routingLoading ? 'animate-spin' : ''}`} />
-                  Route
-                </button>
-                <button
-                  onClick={() => setIsSimulatingDrive((v) => !v)}
-                  disabled={!routeResult}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 border ${
-                    isSimulatingDrive
-                      ? 'bg-red-600/20 text-red-300 border-red-500/40'
-                      : 'bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border-emerald-500/40'
-                  }`}
-                >
-                  {isSimulatingDrive ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                  {isSimulatingDrive ? 'Stop' : 'Drive'}
-                </button>
-                <button
-                  onClick={handleSendEmergencyAlarm}
-                  disabled={alarmSending}
-                  className="px-2.5 py-1 rounded-md bg-red-600 hover:bg-red-500 text-white text-[11px] font-bold flex items-center gap-1"
-                >
-                  <Siren className="w-3 h-3" />
-                  Alarm
-                </button>
-              </div>
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2 text-xs bg-[#101A2C] border border-[#1E293B] rounded-xl px-3 py-2">
+            <div className="flex items-center justify-between sm:justify-start gap-3">
+              <span className="font-medium text-[#F8FAFC]">
+                <span className="sm:hidden">Live Map</span>
+                <span className="hidden sm:inline">Meerut Live Map — Full Page View</span>
+              </span>
+              <button
+                onClick={() => setActiveTab('ambulance')}
+                className="sm:hidden flex items-center gap-1 px-2 py-1 rounded bg-[#0B1220] hover:bg-[#1E293B] text-[#F8FAFC] border border-[#1E293B] text-[11px]"
+              >
+                <Minimize2 className="w-3 h-3" />
+                Back
+              </button>
             </div>
-            <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#D4D4D8]">
+            <div className="grid grid-cols-4 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2">
+              <select
+                value={activeAmbulanceId}
+                onChange={(e) => handleSelectAmbulance(e.target.value)}
+                className="hidden sm:block bg-[#0B1220] border border-[#1E293B] focus:border-[#F8FAFC] outline-none rounded-md px-2 py-1 text-[11px] font-medium text-[#F8FAFC]"
+              >
+                {ambulances.length === 0 ? (
+                  <option value="AMB-MRT-01">108-MEERUT-01</option>
+                ) : (
+                  ambulances.map((a) => (
+                    <option key={a.ambulance_id} value={a.ambulance_id}>
+                      {a.callsign}
+                    </option>
+                  ))
+                )}
+              </select>
+              <select
+                value={selectedHospitalIdx}
+                onChange={(e) => {
+                  setCustomDest(null);
+                  setDestLabelOverride(null);
+                  setSelectedHospitalIdx(Number(e.target.value));
+                }}
+                className="hidden sm:block bg-[#0B1220] border border-[#1E293B] focus:border-[#F8FAFC] outline-none rounded-md px-2 py-1 text-[11px] text-[#F8FAFC]"
+              >
+                {MEERUT_HOSPITALS.map((h, i) => (
+                  <option key={h.name} value={i}>
+                    {h.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                onClick={handleToggleLiveGps}
+                className={`justify-center px-2 py-1.5 sm:py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 border cursor-pointer ${
+                  isLiveGpsTracking
+                    ? 'bg-emerald-600 text-white border-emerald-400'
+                    : 'bg-sky-600/20 hover:bg-sky-600/30 text-sky-200 border-sky-500/40'
+                }`}
+              >
+                <LocateFixed className="w-3 h-3" />
+                {isLiveGpsTracking ? 'GPS ON' : 'GPS'}
+              </button>
+              <button
+                onClick={() => handleCalculateRoute(ambPos[0], ambPos[1], activeAmbulanceId)}
+                disabled={routingLoading}
+                className="justify-center px-2 py-1.5 sm:py-1 rounded-md bg-[#299CFF] hover:bg-[#1D84E8] disabled:opacity-50 text-white text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+              >
+                <RefreshCw className={`w-3 h-3 ${routingLoading ? 'animate-spin' : ''}`} />
+                Route
+              </button>
+              <button
+                onClick={() => setIsSimulatingDrive((v) => !v)}
+                disabled={!routeResult}
+                className={`justify-center px-2 py-1.5 sm:py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 border cursor-pointer ${
+                  isSimulatingDrive
+                    ? 'bg-red-600/20 text-red-300 border-red-500/40'
+                    : 'bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border-emerald-500/40'
+                }`}
+              >
+                {isSimulatingDrive ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                {isSimulatingDrive ? 'Stop' : 'Drive'}
+              </button>
+              <button
+                onClick={handleSendEmergencyAlarm}
+                disabled={alarmSending}
+                className="justify-center px-2 py-1.5 sm:py-1 rounded-md bg-red-600 hover:bg-red-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <Siren className="w-3 h-3" />
+                Alarm
+              </button>
+            </div>
+            <div className="hidden sm:flex flex-wrap items-center gap-3 text-[11px] text-[#D4D4D8]">
               <span className="flex items-center gap-1">
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" /> Clear / Open
               </span>
@@ -1926,7 +1939,7 @@ export default function App() {
               </span>
               <button
                 onClick={() => setActiveTab('ambulance')}
-                className="flex items-center gap-1 px-2 py-1 rounded bg-[#101A2C] hover:bg-[#1E293B] text-[#F8FAFC] border border-[#1E293B]"
+                className="flex items-center gap-1 px-2 py-1 rounded bg-[#101A2C] hover:bg-[#1E293B] text-[#F8FAFC] border border-[#1E293B] cursor-pointer"
                 title="Back to Ambulance Navigation"
               >
                 <Minimize2 className="w-3 h-3" />

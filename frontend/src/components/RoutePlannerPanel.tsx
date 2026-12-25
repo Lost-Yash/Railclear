@@ -427,7 +427,7 @@ export function RoutePlannerPanel({
           </div>
         )}
 
-        <p className={`mt-1.5 text-[11px] ${subtleText}`}>
+        <p className={`hidden sm:block mt-1.5 text-[11px] ${subtleText}`}>
           Tip: Click anywhere on the map to set the <strong>{activeField === 'start' ? 'starting point' : 'destination'}</strong>.
         </p>
       </div>
@@ -528,8 +528,8 @@ export function RoutePlannerPanel({
           ))}
         </div>
 
-        {/* Footer coords info */}
-        <div className={`px-4 py-2 border-t ${dividerCls} text-[10px] ${subtleText} flex justify-between`}>
+        {/* Footer coords info (desktop only to keep mobile clean) */}
+        <div className={`hidden sm:flex px-4 py-2 border-t ${dividerCls} text-[10px] ${subtleText} justify-between`}>
           <span>Start: {startPos[0].toFixed(4)}, {startPos[1].toFixed(4)}</span>
           <span>End: {destPos[0].toFixed(4)}, {destPos[1].toFixed(4)}</span>
         </div>
