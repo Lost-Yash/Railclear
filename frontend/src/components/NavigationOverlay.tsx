@@ -133,6 +133,9 @@ export function NavigationOverlay({
   const [stepIdx, setStepIdx] = useState(0);
   const [follow, setFollow] = useState(true);
   const [voiceOn, setVoiceOn] = useState(false);
+  const [tilesLoading, setTilesLoading] = useState(true);
+  const [tileError, setTileError] = useState<string | null>(null);
+  const fallbackActivatedRef = useRef(false);
 
   const routeGeom = useMemo<[number, number][]>(() => {
     if (routeResult) {
@@ -200,11 +203,49 @@ export function NavigationOverlay({
       zoomControl: false,
     });
 
-    // Dark-blue vector-like basemap (CartoDB Dark Matter, free, no key)
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-      attribution: '&copy; OpenStreetMap &copy; CARTO',
+    // Primary basemap: OpenStreetMap (free, no API key required)
+    const osmLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors',
       maxZoom: 19,
-    }).addTo(map);
+    });
+
+    // Automatic fallback basemap: Esri World Street Map (free, no API key required)
+    const fallbackLayer = L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+      {
+        attribution: 'Tiles &copy; Esri',
+        maxZoom: 19,
+      }
+    );
+
+    let failedTiles = 0;
+    fallbackActivatedRef.current = false;
+    setTilesLoading(true);
+    setTileError(null);
+
+    osmLayer.on('loading', () => setTilesLoading(true));
+    osmLayer.on('load', () => {
+      setTilesLoading(false);
+      setTileError(null);
+    });
+    osmLayer.on('tileerror', () => {
+      failedTiles += 1;
+      if (failedTiles >= 3 && !fallbackActivatedRef.current) {
+        fallbackActivatedRef.current = true;
+        if (map.hasLayer(osmLayer)) map.removeLayer(osmLayer);
+        fallbackLayer.addTo(map);
+        fallbackLayer.bringToBack();
+        setTileError('Primary OpenStreetMap tiles unavailable — switched to fallback street map.');
+      }
+    });
+
+    fallbackLayer.on('load', () => setTilesLoading(false));
+    fallbackLayer.on('tileerror', () => {
+      setTilesLoading(false);
+      setTileError('Unable to load map tiles. Please check your internet connection.');
+    });
+
+    osmLayer.addTo(map);
 
     // Subtle dark-blue route casing + bright cyan inner stroke
     L.polyline(routeGeom, {
@@ -346,9 +387,20 @@ export function NavigationOverlay({
       : ArrowUp;
 
   return (
-    <div className="fixed inset-0 z-[2000] bg-[#050A14] flex flex-col">
-      {/* Full-Screen Dark-Blue Navigation Map */}
+    <div className="fixed inset-0 z-[2000] bg-[#050A14] flex flex-col rc-nav-dark-tiles">
+      {/* Full-Screen Dark-Blue Navigation Map (OpenStreetMap + Esri Fallback) */}
       <div ref={mapDivRef} className="w-full h-full" />
+
+      {/* Loading / Tile Error Status Pill */}
+      {(tilesLoading || tileError) && (
+        <div className="absolute bottom-24 left-1/2 -translate-x-1/2 z-[2100] px-3 py-1.5 rounded-full bg-[#0B1E2D]/95 border border-[#1E293B] text-[11px] font-medium text-slate-200 shadow-lg whitespace-nowrap max-w-[92vw] truncate">
+          {tileError ? (
+            <span className="text-[#FFB020]">{tileError}</span>
+          ) : (
+            <span>Loading Meerut street map...</span>
+          )}
+        </div>
+      )}
 
       {/* Top Floating Turn-by-Turn Instruction Card */}
       <div className="absolute top-3 inset-x-3 sm:left-4 sm:right-auto sm:w-[400px] z-[2100] rounded-2xl bg-[#0B1E2D]/95 border border-[#22D3EE]/35 shadow-[0_14px_40px_rgba(0,0,0,0.65)] p-4 text-white backdrop-blur-md">

@@ -97,3 +97,8 @@ body {
   border: 1px solid var(--rc-border);
   backdrop-filter: blur(10px);
 }
+
+/* Dark-blue navigation styling applied ONLY to OSM base tiles (routes & markers stay crisp and unfiltered) */
+.rc-nav-dark-tiles .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(185deg) brightness(92%) contrast(92%) saturate(75%);
+}
